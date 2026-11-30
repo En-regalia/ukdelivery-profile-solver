@@ -28,7 +28,7 @@ stops and says where.
 
 Also written (turn off with --export-orders none / --customer-reports none):
   <pct><Mode>_<MM-DD_HH-MM>.csv           the whole orders CSV in its own format, reduced, written to
-                                          orders/volume_reduction (V_ORDERS_DIR), e.g. 20Rand_11-27_17-28.csv
+                                          Data/volume_reduction (V_ORDERS_DIR), e.g. 20Rand_11-27_17-28.csv
                                           (Mode: Blanket, Rand, Furth, Near); run reduced_run.py on it
   removed/<same name>                     the orders taken out (subfolder of the same folder)
   run_info.txt                            in the Run_<stamp> output folder: source, plan, settings
@@ -638,7 +638,7 @@ def notes_rows(args, orders_path, matrix_path, pcts, seeds, n_time, route_cap, p
              ("Route cache", f"vehicle_route memo by depot position and set of areas: {cache.misses:,} routed, "
                              f"{cache.hits:,} reused. Same values as a fresh call (baseline check uses the "
                              f"uncached routing for planning_estimate's side)"),
-             ("Reduced order files", "orders/volume_reduction/<pct><Mode>_<MM-DD_HH-MM>.csv: the whole orders CSV, same columns and header, "
+             ("Reduced order files", "Data/volume_reduction/<pct><Mode>_<MM-DD_HH-MM>.csv: the whole orders CSV, same columns and header, "
                                      "with the reduction applied week by week to weekday orders by the same "
                                      "rule as the scenarios (random orders: first seed), so the example weeks "
                                      "match the Scenarios sheet exactly. Weekend rows, and rows planning_estimate "
@@ -679,7 +679,7 @@ def number_text(values):
 
 def export_orders(pd, pe, DAYS, orders_path, orders, pcts, seed, area_dep, coords, depot_xy, weeks, scen,
                   run_dir, stamp):
-    """Write <pct><Mode>_<MM-DD_HH-MM>.csv to orders/volume_reduction and the rows taken out to its removed/ subfolder, in the raw orders format.
+    """Write <pct><Mode>_<MM-DD_HH-MM>.csv to Data/volume_reduction and the rows taken out to its removed/ subfolder, in the raw orders format.
 
     Every week in the file is reduced (weekday rows), with the same functions as the scenarios.
     Rows of the raw file are matched to load_orders rows by position: load_orders keeps the raw row
@@ -694,7 +694,7 @@ def export_orders(pd, pe, DAYS, orders_path, orders, pcts, seed, area_dep, coord
         raise SystemExit("STOP: could not match the raw orders file to load_orders rows; no order files written")
     kg_name, pal_name = raw.columns[pe.KG_COL], raw.columns[pe.PAL_COL]
     weekday_all = orders[orders["day"].isin(DAYS)]
-    # Data, not output: the reduced files go to orders/volume_reduction (V_ORDERS_DIR), no dated folder
+    # Data, not output: the reduced files go to Data/volume_reduction (V_ORDERS_DIR), no dated folder
     from run_info import volume_orders_dir
     out_dir = volume_orders_dir()
     rem_dir = out_dir / "removed"
