@@ -16,7 +16,7 @@ The search uses fast proxies (vehicles from kg and pallets; km from visits).
 The final comparison re-runs the real packing and route km (planning_estimate.simulate)
 for the Before and After plans, so the reported figures are not proxies.
 
-Writes Anneal_<Depot>_Regional_Sweep_<stamp>.xlsx to S_OUTPUT_DIR, in the anneal's
+Writes Anneal_<Depot>_Regional_Sweep_<stamp>.xlsx and Sweep_<stamp>.xlsx (comparison) to S_OUTPUT_DIR, in the anneal's
 sheet layout, so planning_estimate.load_plan can read it. The Map and Daily loads
 sheets, and the day maps picture, are regenerated from the swept plan, using the
 anneal's own map code. A "Sweep changes" sheet lists every district whose days changed.
@@ -43,6 +43,9 @@ if _missing:
                      "S_OUTPUT_DIR=C:\\path\\to\\sweep output folder")
 S_OUTPUT_DIR = Path(os.getenv("S_OUTPUT_DIR"))      # sweep output folder (new variable)
 RUN_STAMP = datetime.now().strftime("%m-%d_%H-%M")
+# RUN_SUBFOLDER=0 (set by reduced_run.py): save straight into the output folder, no Run_<stamp>
+# subfolder, to keep Windows paths short. The stamp stays in every file name.
+RUN_SUBFOLDER = os.getenv("RUN_SUBFOLDER", "1").strip() != "0"
 
 # ---- Settings ---------------------------------------------------------------------------------------
 # Values come from settings.toml [sweep] and [patterns]; see the notes there.
@@ -195,9 +198,7 @@ def day_kg(orders_depot, areas, pat, D):
 
 def write_depot(source, depot, new_before, new_after, kg_day, areas, coords, run_dir, outline):
     source = Path(source)
-    files = [source] if source.is_file() else sorted(source.glob("Anneal_*_Regional_*.xlsx"))
-    src = next(f for f in files
-               if str(pd.read_excel(f, sheet_name="Summary").loc[0, "Depot"]).strip() == depot)
+    src = PE.plan_files(source)[depot]          # newest plan file for this depot
     sheets = pd.read_excel(src, sheet_name=None)
     dist = sheets["Districts"]
     changed = []
@@ -283,7 +284,7 @@ def main():
     comparison = pd.DataFrame(rows)
 
     # One dated folder per multi-depot run; a single depot saves to the output folder (as the anneal)
-    run_dir = S_OUTPUT_DIR / f"Run_{RUN_STAMP}"
+    run_dir = S_OUTPUT_DIR / f"Run_{RUN_STAMP}" if RUN_SUBFOLDER else S_OUTPUT_DIR
     run_dir.mkdir(parents=True, exist_ok=True)
     print(f"Saving this run to: {run_dir}")
     outline = load_uk_outline() if MAKE_MAPS else None
@@ -293,7 +294,7 @@ def main():
                              kg_day, areas, coords, run_dir, outline)
         print(f"Saved {out} ({n} districts changed)")
 
-    out_cmp = run_dir / f"Sweep_comparison_{RUN_STAMP}.xlsx"
+    out_cmp = run_dir / f"Sweep_{RUN_STAMP}.xlsx"   # Before/After comparison
     summary = (comparison.groupby(["Depot", "Plan"])
                .agg(**{"Mean vehicle spread": ("Vehicle spread", "mean"),
                        "Mean KG spread %": ("KG spread %", "mean"),
