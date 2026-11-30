@@ -83,6 +83,11 @@ def setting(key, default):
     [assignment.<name>] header into that sub-table, so a key written below one is not in [assignment]."""
     if key in S:
         return S[key]
+    other_case = [k for k in S if isinstance(k, str) and k.lower() == key and k != key]
+    if other_case:
+        print(f"Note: [assignment] {other_case[0]} read as {key}: settings keys are case-sensitive, "
+              f"write it as {key}.")
+        return S[other_case[0]]
     where = [n for n, v in S.items() if isinstance(v, dict) and key in v]
     print(f"Note: [assignment] {key} not found, using {default!r}. "
           + (f"It is under [assignment.{where[0]}] in settings.toml: move it up, " if where else "Add it ")
