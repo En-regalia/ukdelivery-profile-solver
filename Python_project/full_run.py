@@ -1,8 +1,22 @@
 # full_run.py - runs the whole pipeline. Keep it in the same folder as the scripts.
 import os
 
+from datetime import datetime
+from pathlib import Path
+
 from dotenv import load_dotenv
 load_dotenv()                      # read .env before any script reads its settings
+
+# RUN_OUTPUT_DIR in .env (optional): this run's outputs go to one dated folder,
+#   RUN_OUTPUT_DIR/Run_<MM-DD_HH-MM>/  run_info.txt, Anneal/, Sweep/, Plan/
+# instead of A_OUTPUT_DIR, S_OUTPUT_DIR and P_OUTPUT_DIR. Set before the imports, which read them.
+RUN_BASE = (os.getenv("RUN_OUTPUT_DIR") or "").strip().strip('"').strip("'")
+OUT_DIR = Path(RUN_BASE) / f"Run_{datetime.now():%m-%d_%H-%M}" if RUN_BASE else None
+if OUT_DIR:
+    for key, sub in (("A_OUTPUT_DIR", "Anneal"), ("S_OUTPUT_DIR", "Sweep"), ("P_OUTPUT_DIR", "Plan")):
+        (OUT_DIR / sub).mkdir(parents=True, exist_ok=True)
+        os.environ[key] = str(OUT_DIR / sub)
+    os.environ["RUN_SUBFOLDER"] = "0"              # files straight into Anneal/Sweep/Plan
 
 import matrix_common
 from matrix_common import ask_skip, select_matrix_path
@@ -14,6 +28,13 @@ import sweep_plan
 import planning_estimate
 
 anneal_regional.AUTO_OPEN = False  # unattended: skip os.startfile
+
+if OUT_DIR:
+    from run_info import write_run_info
+    write_run_info(OUT_DIR, "full_run.py", [
+        ("Source data", os.getenv("ORDERS_PATH")), ("Planning data", os.getenv("C_OUTPUT_PATH")),
+        ("Depot file", os.getenv("DEPOT_ASSIGNED")), ("Output", OUT_DIR)])
+    print(f"Saving this run to: {OUT_DIR}")
 
 # Ask once which matrix to use. The anneal, sweep and planning estimate all call
 # select_matrix_path(), which returns this answer instead of asking again.
@@ -33,7 +54,8 @@ def sweep_newest_anneal():
     planning_estimate.AUTO is switched on for the sweep only and put back afterwards,
     so step 5 still asks as it does now (settings.toml [planning] auto decides there).
     """
-    expected = anneal_regional.OUTPUT_DIR / f"Run_{anneal_regional.RUN_STAMP}"   # folder step 3 wrote
+    expected = (anneal_regional.OUTPUT_DIR / f"Run_{anneal_regional.RUN_STAMP}"   # folder step 3 wrote
+                if anneal_regional.RUN_SUBFOLDER else anneal_regional.OUTPUT_DIR)
     saved_auto = planning_estimate.AUTO
     saved_choose = planning_estimate.choose_plan_source
 
