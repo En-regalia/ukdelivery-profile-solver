@@ -17,6 +17,8 @@
 #       Anneal/            the anneal workbooks and maps, straight in the folder (no Run_ subfolder)
 #       Sweep/
 #       Plan/
+#       Reduction_comparison_<stamp>.xlsx   against a full-volume run (--baseline, default the newest
+#                          planning workbook under RUN_OUTPUT_DIR, else P_OUTPUT_DIR)
 # Use --out to put that folder somewhere else.
 import argparse
 import os
@@ -40,6 +42,9 @@ def parse_args():
                         "Asked for if left out.")
     p.add_argument("--out", help="folder for this run's outputs "
                                  "(default: R_OUTPUT_DIR/Run_<MM-DD_HH-MM>)")
+    p.add_argument("--baseline", help="full-volume run to compare against: its run folder or its "
+                                      "Example_weeks_*.xlsx (default: the newest under RUN_OUTPUT_DIR, "
+                                      "else P_OUTPUT_DIR)")
     return p.parse_args()
 
 
@@ -147,11 +152,21 @@ folders = {
 for folder in [*folders.values(), OUT_DIR / "Matrix"]:
     folder.mkdir(parents=True, exist_ok=True)
 
+# Baseline for the reduction comparison, found now: P_OUTPUT_DIR is pointed at this run below.
+import reduction_compare
+if args.baseline:
+    BASELINE = reduction_compare.find_plan_workbook(args.baseline)
+    if not BASELINE:
+        raise SystemExit(f"No Example_weeks_*.xlsx found at --baseline {args.baseline}")
+else:
+    BASELINE = reduction_compare.default_baseline()
+
 from run_info import write_run_info, reduction_method
 write_run_info(OUT_DIR, "reduced_run.py", [
     ("Source data", ORDERS), ("Method", reduction_method(ORDERS) or "not from the file name"),
     ("Depot file", f"{DEPOT_ASSIGNED} (reused, not reassigned)"),
-    ("Steps", "build matrix, anneal, sweep, planning estimate"), ("Output", OUT_DIR)])
+    ("Baseline", BASELINE or "none found (comparison shows reduced figures only)"),
+    ("Steps", "build matrix, anneal, sweep, planning estimate, reduction comparison"), ("Output", OUT_DIR)])
 
 # The scripts read these at import, so they are set before the imports below.
 # os.environ wins over .env: the scripts' own load_dotenv() calls do not override it.
@@ -222,4 +237,17 @@ print(f"\nUsing matrix for all steps: {matrix_common.MATRIX_PATH}")
 step("2. Anneal", anneal_regional.main)
 step("3. Sweep", sweep_newest_anneal)
 step("4. Planning estimate", planning_estimate.main)
+
+
+def compare_with_baseline():
+    reduced = reduction_compare.find_plan_workbook(OUT_DIR / "Plan")
+    if not reduced:
+        print("No planning workbook in this run, so no comparison")
+        return
+    out = reduction_compare.compare(reduced, BASELINE, OUT_DIR)
+    print(f"Baseline: {BASELINE or 'none found (reduced figures only; use --baseline)'}")
+    print(f"Saved {out}")
+
+
+step("5. Reduction comparison", compare_with_baseline)
 print(f"\nDone. Outputs in: {OUT_DIR}")
