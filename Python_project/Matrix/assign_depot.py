@@ -68,7 +68,8 @@ from settings import SETTINGS, ACTIVE_DEPOTS as _ACTIVE, LOCKED_DEPOTS, CLOSING_
 DEPOT_PATH = Path(os.environ["DEPOT_PATH"])
 DEPOT_INFO_PATH = Path(os.environ["DEPOT_INFO_PATH"])
 DEPOT_OUT = Path(os.environ["DEPOT_OUT"])
-ORDERS_PATH = Path(os.environ["ORDERS_PATH"]) if os.getenv("ORDERS_PATH") else None   # volume for the capacity limits
+from run_info import consolidated_path
+ORDERS_PATH = consolidated_path()   # CONSOLIDATED_PATH in .env: volume for the capacity limits
 RUN_STAMP = datetime.now().strftime("%m-%d_%H-%M")   # set when the script starts
 
 AREA = "Postcode Area"
@@ -105,7 +106,7 @@ ROUTE_CAPS_FROM_ORDERS = setting("route_caps_from_orders", True)   # per-depot c
 ROUTE_CAP_KM = dict(S.get("route_cap_km", {}))   # per-depot cap set by hand: overrides the one from the orders
 # Capacity per depot per day comes from settings.toml [fleet] (vehicles by type) times a load per vehicle:
 #   "actual":  the depot's average kg and pallets per actual route of that type in the raw orders
-#              (C_OUTPUT_PATH), i.e. what its vehicles really carry with the stops and km they run.
+#              (CONSOLIDATED_PATH), i.e. what its vehicles really carry with the stops and km they run.
 #   "nominal": the full [vehicles] kg and pallets (a vehicle filled to the limit every day).
 VEHICLE_TYPES = SETTINGS["vehicles"]
 CAPACITY_BASIS = setting("capacity_basis", "nominal")                       # every depot not listed below
@@ -276,13 +277,13 @@ def depot_capacity(depots):
 
 def orders_route_caps(helper, depot_xy):
     """Per-depot truck cap worked out as planning_estimate.py does: ROUTE_PCT percentile of the
-    depot's actual HGV route km in the raw orders file (C_OUTPUT_PATH), never above the HGV max_km.
+    depot's actual HGV route km in the orders file (CONSOLIDATED_PATH), never above the HGV max_km.
 
     Uses the real depot positions from the depot info file. Returns {} if the raw file is not set.
     """
-    raw = (os.getenv("C_OUTPUT_PATH") or "").strip().strip('"').strip("'")
-    if not raw or not Path(raw).exists():
-        print(f"Note: C_OUTPUT_PATH not set or not found, so route caps are MAX_ROUTE_KM ({MAX_ROUTE_KM} km) "
+    raw = consolidated_path()
+    if not raw or not raw.exists():
+        print(f"Note: CONSOLIDATED_PATH not set or not found, so route caps are MAX_ROUTE_KM ({MAX_ROUTE_KM} km) "
               "or [assignment.route_cap_km], and capacity uses the nominal [vehicles] sizes")
         return {}
     import planning_estimate as pe       # imported here: it is only needed for this step
@@ -318,7 +319,7 @@ def load_area_volume(path, areas):
     """
     vol = pd.DataFrame({"kg": 0.0, "pal": 0.0}, index=pd.Index(areas, name=AREA))
     if path is None:
-        print("WARNING: ORDERS_PATH is not set in .env, so kg and pallet limits are not checked.")
+        print("WARNING: CONSOLIDATED_PATH is not set in .env, so kg and pallet limits are not checked.")
         return vol, False
     o = read_csv_any(path)
     o[AREA] = o[AREA].str.strip().str.upper()

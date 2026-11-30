@@ -8,13 +8,13 @@ import pandas as pd
 from dotenv import load_dotenv
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # run_info.py sits one folder up
-from run_info import pick_raw_file
+from run_info import pick_raw_file, consolidated_path
 
 # ---- Settings -------------------------------------------------------------
 load_dotenv()
 # The raw export is read from Python_project/Data/raw (no RAW_PATH in .env any more): see main()
 KEYWORD_PATH = Path(os.environ["KEYWORD_PATH"])
-OUTPUT_PATH = Path(os.environ["C_OUTPUT_PATH"])
+OUTPUT_PATH = consolidated_path(required=True)   # CONSOLIDATED_PATH in .env
 SUMMARY_PATH = Path(os.environ["C_SUMMARY_PATH"])
 
 # Columns searched for builder keywords (a match in any of them counts)

@@ -112,7 +112,9 @@ DAY_MAP_COLOURS = ["#1f5fa8", "#e07b00", "#2a9d3c", "#c0392b", "#8e5a9b", "#8c56
 DAY_MAPS = SETTINGS["planning"]["day_maps"]   # one map per depot, day and week of that depot's example routes: all planned routes
 EXAMPLE_MIN_DROPS = SETTINGS["planning"]["example_min_drops"]   # example maps only use routes with at least this many drops
 
-C_OUTPUT_PATH = (os.getenv("C_OUTPUT_PATH") or "").strip().strip('"').strip("'") or None   # raw orders CSV: default for the orders prompt
+from run_info import consolidated_path
+_cp = consolidated_path()
+CONSOLIDATED_PATH = str(_cp) if _cp else None   # consolidated orders CSV (.env): default for the orders prompt
 PROMPT_SECONDS = SETTINGS["planning"]["prompt_seconds"]   # the consolidated file is used if nothing is typed within this time
 
 # Raw file column positions (0-based): I, J, K, Y, AG, AN
@@ -120,9 +122,8 @@ DATE_COL, KG_COL, PAL_COL, TEAM_COL, ROUTE_COL, AREA_COL = 8, 9, 10, 24, 32, 39
 POSTCODE_NAME = "dropoffPostCode"     # delivery postcode column, by header name (stops; see postcodes.py)
 STATE_NAME = "stateText"              # order state column, by header name
 CANCELLED_STATES = ["Cancelled"]      # left out of the planning estimate, before and after
-# Actual (before) figures: the raw orders file, ORDERS_PATH in .env (the file build_matrix reads).
-# Real routes by route ID, with no builder consolidation. Not set: the planning orders are used.
-ORDERS_PATH = (os.getenv("ORDERS_PATH") or "").strip().strip('"').strip("'") or None
+# Actual (before) figures: real routes by route ID from the orders file in CONSOLIDATED_PATH
+# (the file build_matrix reads), Cancelled dropped. Not set: the planning orders are used.
 EXTRA_TRUCKS_MAX = SETTINGS["report"].get("max_extra_vehicles", 3)   # extra 18t trucks tried on a day with fleet overflow
 DEPOT_CODES = TEAM_CODES  # team code -> depot, settings.toml [depots.team_codes]
 PALLET = "Pallet network"
@@ -179,7 +180,7 @@ def num(s):
 
 
 def load_orders(path, drop_cancelled=False):
-    """Orders from a raw-format csv (raw file, ORDERS_PATH, or the consolidated C_OUTPUT_PATH).
+    """Orders from a raw-format csv (e.g. the consolidated CONSOLIDATED_PATH).
 
     Columns by position (DATE_COL ...); the delivery postcode (POSTCODE_NAME) and order state
     (STATE_NAME) by header name, when present. drop_cancelled=True leaves out orders whose state
@@ -281,19 +282,19 @@ def check_csv(path):
     if not p.is_file():
         kind = "a folder" if p.is_dir() else "not found"
         raise SystemExit(f"Raw csv {kind}: {p}\n"
-                         "Check C_OUTPUT_PATH in .env points to the orders CSV file itself.")
+                         "Check CONSOLIDATED_PATH in .env points to the orders CSV file itself.")
     return p
 
 
 def choose_orders_path():
-    """Raw orders CSV. C_OUTPUT_PATH is used after the timer unless another path is typed."""
-    if not C_OUTPUT_PATH:
+    """Orders CSV. CONSOLIDATED_PATH is used after the timer unless another path is typed."""
+    if not CONSOLIDATED_PATH:
         return check_csv(ask_path("Please enter path to raw csv file: "))
-    print(f"\nRaw csv file: {C_OUTPUT_PATH}")
+    print(f"\nOrders csv file: {CONSOLIDATED_PATH}")
     answer = timed_input(f"Press Enter to use it, or type another path "
                          f"(used after {PROMPT_SECONDS} seconds): ", PROMPT_SECONDS, "")
     if answer == "":
-        return check_csv(C_OUTPUT_PATH)
+        return check_csv(CONSOLIDATED_PATH)
     return check_csv(answer.strip().strip('"').strip("'"))
 
 
@@ -1410,13 +1411,13 @@ def main():
         print(f"Areas with no grid reference (never merged across, no route km): {missing}")
     postcodes.add_stops(orders, coords, "Planning orders")
 
-    # Actual (before) figures and real routes: the raw orders file, ORDERS_PATH
-    if ORDERS_PATH and Path(ORDERS_PATH).is_file():
-        print(f"\nActual routes from the raw orders file (ORDERS_PATH): {ORDERS_PATH}")
-        raw_orders = load_orders(ORDERS_PATH, drop_cancelled=True)
+    # Actual (before) figures and real routes: the orders file in CONSOLIDATED_PATH
+    if CONSOLIDATED_PATH and Path(CONSOLIDATED_PATH).is_file():
+        print(f"\nActual routes from the orders file (CONSOLIDATED_PATH): {CONSOLIDATED_PATH}")
+        raw_orders = load_orders(CONSOLIDATED_PATH, drop_cancelled=True)
         postcodes.add_stops(raw_orders, coords, "Raw orders")
     else:
-        print("ORDERS_PATH not set or not a file: actual routes and 'before' figures use the planning orders "
+        print("CONSOLIDATED_PATH not set or not a file: actual routes and 'before' figures use the planning orders "
               "(builder-consolidated), so real route counts may be low")
         raw_orders = orders
 

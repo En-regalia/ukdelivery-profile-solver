@@ -2,7 +2,7 @@
 
 Order data (inputs) lives under Python_project/Data/:
     Data/raw/               the raw export (found by pick_raw_file(), no .env setting)
-    Data/consolidated/      consolidate_builders.py output (C_OUTPUT_PATH, ORDERS_PATH)
+    Data/consolidated/      consolidate_builders.py output, read by the other scripts (CONSOLIDATED_PATH)
     Data/volume_reduction/  scenario_reduction.py reduced order files, e.g. 20Rand_11-30_14-05.csv
                               (V_ORDERS_DIR); the rows taken out go to its removed/ subfolder
 Outputs go to a dated run folder, Run_<MM-DD_HH-MM>, holding run_info.txt and the step subfolders.
@@ -24,6 +24,26 @@ def env_path(key):
 
 
 RAW_EXTS = {".csv"}
+OLD_ORDER_VARS = ("C_OUTPUT_PATH", "ORDERS_PATH")   # replaced by CONSOLIDATED_PATH
+_warned = []
+
+
+def consolidated_path(required=False):
+    """The consolidated orders file: CONSOLIDATED_PATH in .env. The old names C_OUTPUT_PATH and
+    ORDERS_PATH still work, with a note to rename them. None (or stop, if required) when not set."""
+    value = env_path("CONSOLIDATED_PATH")
+    if not value:
+        for old in OLD_ORDER_VARS:
+            value = env_path(old)
+            if value:
+                if not _warned:
+                    _warned.append(old)
+                    print(f"Note: {old} in .env is now called CONSOLIDATED_PATH, please rename it.")
+                break
+    if not value and required:
+        raise SystemExit("CONSOLIDATED_PATH is not set in .env. Set it to the consolidated orders file, e.g.\n"
+                         f"    CONSOLIDATED_PATH={ORDERS_DIR / 'consolidated' / 'Orders_consolidated.csv'}")
+    return Path(value) if value else None
 
 
 def pick_raw_file(folder=None):

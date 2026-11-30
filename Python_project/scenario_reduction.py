@@ -38,7 +38,7 @@ Also written (turn off with --export-orders none / --customer-reports none):
 No prompts. Run, for example:
   python scenario_reduction.py --plan "C:/.../Anneal output/Run_11-20_10-00" --matrix built
 
-Settings: the orders CSV is C_OUTPUT_PATH from .env unless --orders is given. The workbook
+Settings: the orders CSV is CONSOLIDATED_PATH from .env unless --orders is given. The workbook
 goes to R_OUTPUT_DIR/Run_<stamp>/Scenario_reduction_<stamp>.xlsx (or --out instead of
 R_OUTPUT_DIR; if neither is set, P_OUTPUT_DIR). The matrix is "built" (MATRIX_OUT), "current" (MATRIX_CURRENT) or a path;
 use the same one planning_estimate used, or the baseline will not reproduce.
@@ -76,7 +76,7 @@ MODE_TEXT = {
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--plan", required=True, help="anneal run folder (or one Anneal_*_Regional_*.xlsx)")
-    p.add_argument("--orders", help="orders CSV (default: C_OUTPUT_PATH in .env)")
+    p.add_argument("--orders", help="orders CSV (default: CONSOLIDATED_PATH in .env)")
     p.add_argument("--matrix", default="built",
                    help='"built" (MATRIX_OUT), "current" (MATRIX_CURRENT) or a path. Default: built')
     p.add_argument("--out", help="output folder (default: R_OUTPUT_DIR in .env, else P_OUTPUT_DIR)")
@@ -300,7 +300,7 @@ def main(argv=None):
                                       "current": os.environ["MATRIX_CURRENT"]}.get(args.matrix, args.matrix))
     if not matrix_common.MATRIX_PATH.exists():
         raise SystemExit(f"Matrix not found: {matrix_common.MATRIX_PATH}")
-    orders_path = pe.check_csv(args.orders or pe.C_OUTPUT_PATH or "")
+    orders_path = pe.check_csv(args.orders or pe.CONSOLIDATED_PATH or "")
     pcts = [float(x) / 100 for x in args.pcts.split(",") if x.strip()]
     seeds = list(range(args.seed_start, args.seed_start + args.seeds))
     started = time.time()
@@ -646,7 +646,7 @@ def notes_rows(args, orders_path, matrix_path, pcts, seeds, n_time, route_cap, p
                                      "rewrites the kg and pallet columns as plain numbers. Area modes pick the "
                                      "areas per week, so a borderline area can be removed in one week and kept "
                                      "in another. its removed/ subfolder: the rows taken out (Blanket: each "
-                                     "order's removed share). Point C_OUTPUT_PATH at an Orders file to run "
+                                     "order's removed share). Point CONSOLIDATED_PATH at an Orders file to run "
                                      "the other steps on the reduced volume"),
              ("Customer reports", "Customer_report_<stamp>_<mode>_<pct>.xlsx: customer_report.build on the "
                                   "scenario's simulate() results, so before (current depots and days) and after "

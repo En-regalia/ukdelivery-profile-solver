@@ -1,6 +1,7 @@
 """Build the day-volume Matrix file the anneal solver reads.
 One row per postcode area in the depot helper file, with kg per weekday."""
 import os
+import sys
 from dotenv import load_dotenv
 
 from pathlib import Path
@@ -9,9 +10,11 @@ import pandas as pd
 import glob
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # run_info.py sits one folder up
+from run_info import consolidated_path
 
 # ---- Settings -------------------------------------------------------------
-ORDERS_PATH = Path(os.environ["ORDERS_PATH"])
+ORDERS_PATH = consolidated_path(required=True)   # CONSOLIDATED_PATH in .env
 DEPOT_ASSIGNED = Path(os.environ["DEPOT_OUT"])
 MATRIX_OUT = Path(os.environ["MATRIX_OUT"])
 CHECK_OUT = Path(os.environ["CHECK_OUT"])

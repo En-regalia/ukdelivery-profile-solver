@@ -32,7 +32,7 @@ anneal_regional.AUTO_OPEN = False  # unattended: skip os.startfile
 if OUT_DIR:
     from run_info import write_run_info
     write_run_info(OUT_DIR, "full_run.py", [
-        ("Source data", os.getenv("ORDERS_PATH")), ("Planning data", os.getenv("C_OUTPUT_PATH")),
+        ("Orders data", os.getenv("CONSOLIDATED_PATH") or os.getenv("C_OUTPUT_PATH") or os.getenv("ORDERS_PATH")),
         ("Depot file", os.getenv("DEPOT_ASSIGNED")), ("Output", OUT_DIR)])
     print(f"Saving this run to: {OUT_DIR}")
 
