@@ -65,7 +65,7 @@ DEPOT_PATH = Path(os.environ["DEPOT_PATH"])
 DEPOT_INFO_PATH = Path(os.environ["DEPOT_INFO_PATH"])
 DEPOT_OUT = Path(os.environ["DEPOT_ASSIGNED"])
 ORDERS_PATH = Path(os.environ["ORDERS_PATH"]) if os.getenv("ORDERS_PATH") else None   # volume for the capacity limits
-RUN_STAMP = datetime.now().strftime("%Y-%m-%d_%H-%M")   # set when the script starts
+RUN_STAMP = datetime.now().strftime("%m-%d_%H-%M")   # set when the script starts
 
 AREA = "Postcode Area"
 DEPOT = "Depot"

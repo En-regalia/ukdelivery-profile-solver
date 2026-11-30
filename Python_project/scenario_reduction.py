@@ -27,14 +27,15 @@ Checks: the 0% run of each mode must reproduce simulate() on the unreduced week 
 stops and says where.
 
 Also written (turn off with --export-orders none / --customer-reports none):
-  Reduced orders/Orders_<mode>_<pct>_<stamp>.csv   the whole orders CSV in its own format, reduced;
-                                                   point C_OUTPUT_PATH at it to rerun the other steps
-  Reduced orders/Removed_<mode>_<pct>_<stamp>.csv  the orders taken out
+  Orders/<pct><Mode>_<MM-DD_HH-MM>.csv    the whole orders CSV in its own format, reduced, e.g.
+                                          Orders/20Rand_11-27_17-28.csv (Mode: Blanket, Rand, Furth, Near);
+                                          run reduced_run.py on it to rerun the other steps
+  Removed/<pct><Mode>_<MM-DD_HH-MM>.csv   the orders taken out
   Customer_report_<stamp>_<mode>_<pct>.xlsx        customer report at the reduced volume
   Random orders uses the first seed for these.
 
 No prompts. Run, for example:
-  python scenario_reduction.py --plan "C:/.../Anneal output/Run_2026-11-20_10-00" --matrix built
+  python scenario_reduction.py --plan "C:/.../Anneal output/Run_11-20_10-00" --matrix built
 
 Settings: the orders CSV is C_OUTPUT_PATH from .env unless --orders is given. The workbook
 goes to R_OUTPUT_DIR/Run_<stamp>/Scenario_reduction_<stamp>.xlsx (or --out instead of
@@ -468,8 +469,8 @@ def main(argv=None):
     removed = pd.DataFrame(removed_rows)
     summary = summarise(pd, scen, base, band_of)
 
-    stamp = datetime.now().strftime("%Y-%m-%d_%H-%M")
-    run_dir = Path(args.out_dir) / f"Run_{stamp}"
+    stamp = datetime.now().strftime("%m-%d_%H-%M")
+    run_dir = Path(args.out_dir) / f"Run_{stamp}"   # short: Windows paths stop at 260 characters
     run_dir.mkdir(parents=True, exist_ok=True)
 
     export_rows = []
@@ -630,14 +631,14 @@ def notes_rows(args, orders_path, matrix_path, pcts, seeds, n_time, route_cap, p
              ("Route cache", f"vehicle_route memo by depot position and set of areas: {cache.misses:,} routed, "
                              f"{cache.hits:,} reused. Same values as a fresh call (baseline check uses the "
                              f"uncached routing for planning_estimate's side)"),
-             ("Reduced order files", "Orders_<mode>_<pct>.csv: the whole orders CSV, same columns and header, "
+             ("Reduced order files", "Orders/<pct><Mode>_<MM-DD_HH-MM>.csv: the whole orders CSV, same columns and header, "
                                      "with the reduction applied week by week to weekday orders by the same "
                                      "rule as the scenarios (random orders: first seed), so the example weeks "
                                      "match the Scenarios sheet exactly. Weekend rows, and rows planning_estimate "
                                      "drops (unreadable date, unknown team code), are kept unchanged. Blanket "
                                      "rewrites the kg and pallet columns as plain numbers. Area modes pick the "
                                      "areas per week, so a borderline area can be removed in one week and kept "
-                                     "in another. Removed_<mode>_<pct>.csv: the rows taken out (Blanket: each "
+                                     "in another. Removed/<same name>: the rows taken out (Blanket: each "
                                      "order's removed share). Point C_OUTPUT_PATH at an Orders file to run "
                                      "the other steps on the reduced volume"),
              ("Customer reports", "Customer_report_<stamp>_<mode>_<pct>.xlsx: customer_report.build on the "
@@ -651,6 +652,14 @@ def notes_rows(args, orders_path, matrix_path, pcts, seeds, n_time, route_cap, p
 
 
 # ---- Reduced order files and customer reports ------------------------------------------------
+MODE_CODE = {MODE_BLANKET: "Blanket", MODE_RANDOM: "Rand", MODE_FAR: "Furth", MODE_NEAR: "Near"}
+
+
+def order_file_name(mode, p, stamp):
+    """Reduced order file name, e.g. 20Rand_11-27_17-28.csv."""
+    return f"{round(p * 100)}{MODE_CODE[mode]}_{stamp}.csv"
+
+
 def slug(mode, p):
     return {MODE_BLANKET: "blanket", MODE_RANDOM: "random", MODE_FAR: "area_furthest",
             MODE_NEAR: "area_nearest"}[mode] + f"_{round(p * 100)}pct"
@@ -663,7 +672,7 @@ def number_text(values):
 
 def export_orders(pd, pe, DAYS, orders_path, orders, pcts, seed, area_dep, coords, depot_xy, weeks, scen,
                   run_dir, stamp):
-    """Write Orders_<mode>_<pct>.csv and Removed_<mode>_<pct>.csv in the raw orders format.
+    """Write Orders/<pct><Mode>_<MM-DD_HH-MM>.csv and Removed/<same name> in the raw orders format.
 
     Every week in the file is reduced (weekday rows), with the same functions as the scenarios.
     Rows of the raw file are matched to load_orders rows by position: load_orders keeps the raw row
@@ -678,8 +687,9 @@ def export_orders(pd, pe, DAYS, orders_path, orders, pcts, seed, area_dep, coord
         raise SystemExit("STOP: could not match the raw orders file to load_orders rows; no order files written")
     kg_name, pal_name = raw.columns[pe.KG_COL], raw.columns[pe.PAL_COL]
     weekday_all = orders[orders["day"].isin(DAYS)]
-    out_dir = run_dir / "Reduced orders"
+    out_dir, rem_dir = run_dir / "Orders", run_dir / "Removed"
     out_dir.mkdir(exist_ok=True)
+    rem_dir.mkdir(exist_ok=True)
     rows = []
     for mode in MODES:
         for p in pcts:
@@ -704,11 +714,11 @@ def export_orders(pd, pe, DAYS, orders_path, orders, pcts, seed, area_dep, coord
                 removed_raw[pal_name] = number_text(weekday_all["pal"] * p)
             else:
                 removed_raw = raw.loc[raw_idx[gone]]
-            name = slug(mode, p)
-            f_out, f_rem = out_dir / f"Orders_{name}_{stamp}.csv", out_dir / f"Removed_{name}_{stamp}.csv"
+            name = order_file_name(mode, p, stamp)
+            f_out, f_rem = out_dir / name, rem_dir / name
             kept_raw.to_csv(f_out, index=False, encoding="utf-8-sig")
             removed_raw.to_csv(f_rem, index=False, encoding="utf-8-sig")
-            print(f"Saved {f_out.name} and {f_rem.name}")
+            print(f"Saved Orders/{f_out.name} and Removed/{f_rem.name}")
 
             # check: reading the file back gives the scenario's reduced weekday kg in every example week
             back = pe.load_orders(f_out)

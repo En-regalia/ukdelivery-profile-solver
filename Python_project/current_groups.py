@@ -17,7 +17,7 @@ DEPOT_NAME = "Watford"     # a depot name, or None = every depot
 GROUP_SIZE = 3.5           # about this many letters per group (63 letters -> 18 groups)
 MIN_DAY_SHARE = 0.05       # a day is in a group's pattern if it carries at least this share of its kg
 OUTPUT_DIR = Path(os.environ.get("CG_OUTPUT_DIR"))
-RUN_STAMP = datetime.now().strftime("%Y-%m-%d_%H-%M")
+RUN_STAMP = datetime.now().strftime("%m-%d_%H-%M")
 
 
 def group_depot(d):

@@ -5,17 +5,17 @@
 # existing depot assignment file (DEPOT_ASSIGNED in .env) is reused as it is.
 #
 # Run, for example:
-#   python reduced_run.py "C:/.../Volume reduction/Run_2026-11-27_10-00/Reduced orders/Orders_Blanket_10_2026-11-27_10-00.csv"
+#   python reduced_run.py "C:/.../volume_reduction/Run_11-27_10-00/Orders/10Blanket_11-27_10-00.csv"
 # or with no argument, and paste the path when asked.
 #
 # The reduced file stands in for both ORDERS_PATH (build_matrix) and C_OUTPUT_PATH (sweep and
 # planning estimate) for this run only; .env is not changed. Everything this run writes goes
 # into its own folder, so the full-volume matrix and runs are left alone:
-#   <scenario Run folder>/Rerun_<mode>_<pct>/   (e.g. Rerun_random_20pct)
+#   <scenario Run folder>/<pct><Mode>/   (e.g. Run_11-27_17-28/20Rand)
 #       Matrix/            matrix and unassigned-areas check built from the reduced orders
 #       Anneal/            Run_<stamp>/ as anneal_regional writes it
 #       Sweep/
-#       Planning/
+#       Plan/
 # Use --out to put that folder somewhere else.
 import argparse
 import os
@@ -34,10 +34,10 @@ def parse_args():
     p = argparse.ArgumentParser(
         description="Rerun matrix, anneal, sweep and planning estimate on a reduced-volume orders file.")
     p.add_argument("orders", nargs="?",
-                   help="reduced orders CSV (Reduced orders/Orders_<mode>_<pct>_<stamp>.csv). "
+                   help="reduced orders CSV (Orders/<pct><Mode>_<MM-DD_HH-MM>.csv). "
                         "Asked for if left out.")
     p.add_argument("--out", help="folder for this run's outputs "
-                                 "(default: Rerun_<file name> in the scenario Run folder)")
+                                 "(default: <pct><Mode> in the scenario Run folder)")
     return p.parse_args()
 
 
@@ -50,17 +50,17 @@ def ask_orders_path():
 
 
 def default_out_dir(orders):
-    """Rerun_<mode>_<pct> next to the "Reduced orders" folder, i.e. inside the scenario Run folder.
-    The "Orders_" prefix and the run stamp are dropped from the file name: the Run folder already
-    carries the stamp, and Windows paths stop at 260 characters."""
-    base = orders.parent.parent if orders.parent.name == "Reduced orders" else orders.parent
-    short = re.sub(r"_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}$", "", re.sub(r"^Orders_", "", orders.stem))
-    return base / f"Rerun_{short or orders.stem}"
+    """<scenario Run folder>/<pct><Mode>, e.g. Run_11-27_17-28/20Rand: the order file name without its
+    stamp (the Run folder already carries it). Short, because Windows paths stop at 260 characters."""
+    base = orders.parent.parent if orders.parent.name in ("Orders", "Reduced orders") else orders.parent
+    short = re.sub(r"_(\d{4}-)?\d{2}-\d{2}_\d{2}-\d{2}$", "", re.sub(r"^Orders_", "", orders.stem))
+    return base / (short or orders.stem)
 
 
-# Longest path a run writes below OUT_DIR, e.g.
-#   Planning/Run_2026-11-30_10-43/Example_maps/Bristol Outbase/2026-W42_2-Tue_Bristol Outbase_HGV_vehicle_12_planned.png
-LONGEST_BELOW = 120
+# Longest path a run writes below OUT_DIR (with Bristol_Outbase, the longest depot name), e.g.
+#   Plan/Run_11-30_10-43/Example_maps/Bristol_Outbase/2026-W42_2-Tue_HGV12_Longest.png   (82)
+#   Sweep/Run_11-30_10-43/Anneal_Bristol_Outbase_Regional_Sweep_11-30_10-43.xlsx         (76)
+LONGEST_BELOW = 85
 WIN_MAX_PATH = 259          # Windows MAX_PATH (260) less the terminating character
 
 
@@ -102,20 +102,20 @@ def check_orders_file(path):
         head = f.read(4)
     if head[:2] == b"PK":
         raise SystemExit(f"{path.name} is an Excel workbook (or other zip file), not a CSV. Use the "
-                         "Orders_<mode>_<pct>_<stamp>.csv file in the 'Reduced orders' folder of the scenario run.")
+                         "<pct><Mode>_<MM-DD_HH-MM>.csv file in the 'Orders' folder of the scenario run.")
     try:
         cols = pd.read_csv(path, nrows=0, encoding="utf-8-sig").columns
     except UnicodeDecodeError:
         raise SystemExit(f"{path.name} is not UTF-8 text, so it is not an untouched file from scenario_reduction.py "
                          "(was it opened and saved in Excel?). Run scenario_reduction.py again, or use its "
-                         "Orders_<mode>_<pct>_<stamp>.csv without opening it in Excel.")
+                         "Orders/<pct><Mode>_<MM-DD_HH-MM>.csv without opening it in Excel.")
     need = ["date", "Weight", "stateText", "Postcode Area"]
     missing = [c for c in need if c not in [str(c).strip() for c in cols]]
     if missing:
         raise SystemExit(f"{path.name} does not look like an orders file: {len(cols)} columns, missing {missing}.\n"
                          f"Columns found: {', '.join(map(str, cols[:10]))}{' ...' if len(cols) > 10 else ''}\n"
-                         "Use the Orders_<mode>_<pct>_<stamp>.csv file in the 'Reduced orders' folder "
-                         "(not Removed_..., the Scenario_reduction workbook or a summary CSV).")
+                         "Use the <pct><Mode>_<MM-DD_HH-MM>.csv file in the 'Orders' folder "
+                         "(not the 'Removed' folder, the Scenario_reduction workbook or a summary CSV).")
 
 
 check_orders_file(ORDERS)
@@ -130,7 +130,7 @@ check_path_length(OUT_DIR)
 folders = {
     "A_OUTPUT_DIR": OUT_DIR / "Anneal",
     "S_OUTPUT_DIR": OUT_DIR / "Sweep",
-    "P_OUTPUT_DIR": OUT_DIR / "Planning",
+    "P_OUTPUT_DIR": OUT_DIR / "Plan",
 }
 for folder in [*folders.values(), OUT_DIR / "Matrix"]:
     folder.mkdir(parents=True, exist_ok=True)
