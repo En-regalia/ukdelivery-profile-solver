@@ -61,6 +61,33 @@ if not ORDERS.is_file():
     raise SystemExit(f"Reduced orders file {kind}: {ORDERS}")
 ORDERS = ORDERS.resolve()
 
+
+def check_orders_file(path):
+    """Stop early, with a plain message, if the file is not an orders CSV as scenario_reduction.py writes it
+    (UTF-8 text, the raw orders header with date, Weight, stateText and Postcode Area columns)."""
+    import pandas as pd
+    with open(path, "rb") as f:
+        head = f.read(4)
+    if head[:2] == b"PK":
+        raise SystemExit(f"{path.name} is an Excel workbook (or other zip file), not a CSV. Use the "
+                         "Orders_<mode>_<pct>_<stamp>.csv file in the 'Reduced orders' folder of the scenario run.")
+    try:
+        cols = pd.read_csv(path, nrows=0, encoding="utf-8-sig").columns
+    except UnicodeDecodeError:
+        raise SystemExit(f"{path.name} is not UTF-8 text, so it is not an untouched file from scenario_reduction.py "
+                         "(was it opened and saved in Excel?). Run scenario_reduction.py again, or use its "
+                         "Orders_<mode>_<pct>_<stamp>.csv without opening it in Excel.")
+    need = ["date", "Weight", "stateText", "Postcode Area"]
+    missing = [c for c in need if c not in [str(c).strip() for c in cols]]
+    if missing:
+        raise SystemExit(f"{path.name} does not look like an orders file: {len(cols)} columns, missing {missing}.\n"
+                         f"Columns found: {', '.join(map(str, cols[:10]))}{' ...' if len(cols) > 10 else ''}\n"
+                         "Use the Orders_<mode>_<pct>_<stamp>.csv file in the 'Reduced orders' folder "
+                         "(not Removed_..., the Scenario_reduction workbook or a summary CSV).")
+
+
+check_orders_file(ORDERS)
+
 DEPOT_ASSIGNED = Path(clean(os.getenv("DEPOT_ASSIGNED")))
 if not clean(os.getenv("DEPOT_ASSIGNED")) or not DEPOT_ASSIGNED.is_file():
     raise SystemExit(f"Depot assignment file not found: DEPOT_ASSIGNED={os.getenv('DEPOT_ASSIGNED')}\n"
