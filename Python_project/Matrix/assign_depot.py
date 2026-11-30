@@ -76,20 +76,34 @@ DEPOT = "Depot"
 EAST, NORTH = "GRIDE_Ave", "GRIDN_Ave"
 
 S = SETTINGS["assignment"]
-METHOD = S.get("method", "distance")          # "distance" (assignment stage) or "nearest" (old method)
+
+
+def setting(key, default):
+    """[assignment] value, or the default with a note if it is missing. TOML puts every line after an
+    [assignment.<name>] header into that sub-table, so a key written below one is not in [assignment]."""
+    if key in S:
+        return S[key]
+    where = [n for n, v in S.items() if isinstance(v, dict) and key in v]
+    print(f"Note: [assignment] {key} not found, using {default!r}. "
+          + (f"It is under [assignment.{where[0]}] in settings.toml: move it up, " if where else "Add it ")
+          + "directly under the [assignment] header, above the first [assignment.<name>] header "
+          "(see settings_defaultExample.toml).")
+    return default
+
+METHOD = setting("method", "distance")          # "distance" (assignment stage) or "nearest" (old method)
 
 # Distance stage
-TOLERANCE_KM = S["tolerance_km"]              # nearest depot must be at least this much nearer than the next
-MAX_KM = S["max_km"]                          # further than this from the nearest depot: flagged, not assigned
-MAX_ROUTE_KM = S["max_route_km"]              # closed loop depot -> area -> depot must fit within this
-ROUTE_CAPS_FROM_ORDERS = S.get("route_caps_from_orders", True)   # per-depot cap as planning_estimate works it out
+TOLERANCE_KM = setting("tolerance_km", 15)              # nearest depot must be at least this much nearer than the next
+MAX_KM = setting("max_km", 150)                          # further than this from the nearest depot: flagged, not assigned
+MAX_ROUTE_KM = setting("max_route_km", 400.0)              # closed loop depot -> area -> depot must fit within this
+ROUTE_CAPS_FROM_ORDERS = setting("route_caps_from_orders", True)   # per-depot cap as planning_estimate works it out
 ROUTE_CAP_KM = dict(S.get("route_cap_km", {}))   # per-depot cap set by hand: overrides the one from the orders
 # Capacity per depot per day comes from settings.toml [fleet] (vehicles by type) times a load per vehicle:
 #   "actual":  the depot's average kg and pallets per actual route of that type in the raw orders
 #              (C_OUTPUT_PATH), i.e. what its vehicles really carry with the stops and km they run.
 #   "nominal": the full [vehicles] kg and pallets (a vehicle filled to the limit every day).
 VEHICLE_TYPES = SETTINGS["vehicles"]
-CAPACITY_BASIS = S.get("capacity_basis", "nominal")                       # every depot not listed below
+CAPACITY_BASIS = setting("capacity_basis", "nominal")                       # every depot not listed below
 CAPACITY_BASIS_BY_DEPOT = dict(S.get("capacity_basis_by_depot", {}))      # e.g. {"Bristol Outbase": "actual"}
 
 
@@ -102,29 +116,29 @@ def strict_depot(depot):
     kg target. Other depots take fallback areas regardless of capacity, and the planning estimate's
     fleet check decides what fits, as before."""
     return basis_for(depot) == "actual" or depot in MAX_KG_PER_WEEK
-FALLBACK_TO_NEAREST = S.get("fallback_to_nearest", True)   # leftovers go to their nearest depot, flagged
+FALLBACK_TO_NEAREST = setting("fallback_to_nearest", True)   # leftovers go to their nearest depot, flagged
 MAX_KG_PER_WEEK = dict(S.get("max_kg_per_week", {}))        # depot -> kg-per-week target (fill and fallback respect it)
-OVER_TARGET = S.get("over_target", "next")                  # area over a depot's target: "next" depot or "pallet" network
+OVER_TARGET = setting("over_target", "next")                  # area over a depot's target: "next" depot or "pallet" network
 FILL_FURTHEST_FROM = dict(S.get("fill_furthest_from", {}))  # depot -> other depot: fill areas furthest from it first
-PALLET_COL = S.get("pallet_col", "").strip()  # pallets column in the orders file ("" = no pallet check)
+PALLET_COL = setting("pallet_col", "").strip()  # pallets column in the orders file ("" = no pallet check)
 
 # Preference method
-PREFERRED_DEPOT = S.get("preferred_depot", "Watford")         # takes every area it can reasonably reach first
-COVER_DEPOT = S.get("cover_depot", "Bristol Outbase")         # only keeps or takes what no other depot can reach
-REACH_RATIO = S.get("reach_ratio", 2.0)                       # at most this many times the nearest depot's km
-FILL_ORDER = S.get("fill_order", "preferred_first")           # "others_first": Warrington/Doncaster fill before Watford
+PREFERRED_DEPOT = setting("preferred_depot", "Watford")         # takes every area it can reasonably reach first
+COVER_DEPOT = setting("cover_depot", "Bristol Outbase")         # only keeps or takes what no other depot can reach
+REACH_RATIO = setting("reach_ratio", 2.0)                       # at most this many times the nearest depot's km
+FILL_ORDER = setting("fill_order", "preferred_first")           # "others_first": Warrington/Doncaster fill before Watford
 if FILL_ORDER not in ("preferred_first", "others_first"):
     raise SystemExit(f'[assignment] fill_order must be "preferred_first" or "others_first", not "{FILL_ORDER}"')
-GROWTH_SOFT = S.get("growth_soft_pct", 25) / 100              # others_first: normal growth limit over today's kg
-GROWTH_HARD = S.get("growth_hard_pct", 30) / 100              # others_first: never past this
+GROWTH_SOFT = setting("growth_soft_pct", 25) / 100              # others_first: normal growth limit over today's kg
+GROWTH_HARD = setting("growth_hard_pct", 30) / 100              # others_first: never past this
 if GROWTH_HARD < GROWTH_SOFT:
     raise SystemExit("[assignment] growth_hard_pct must be at least growth_soft_pct")
-PAST_COVER_KM = S.get("past_cover_km", 35.0)                  # "driving past Bristol" detour limit, km
-COVER_ALWAYS = [str(a).strip().upper() for a in S.get("cover_always", [])]  # areas or letters always Bristol
+PAST_COVER_KM = setting("past_cover_km", 35.0)                  # "driving past Bristol" detour limit, km
+COVER_ALWAYS = [str(a).strip().upper() for a in setting("cover_always", [])]  # areas or letters always Bristol
 MAX_FLEET = {d: dict(v) for d, v in S.get("max_fleet", {}).items()}   # depot -> {type: vehicles}, the ceiling
 FILL_TARGET = SETTINGS["report"]["fill_target"]               # each max_fleet vehicle counts at this fill
-MAKE_MAP = S.get("make_map", True)                            # draw the depot coverage map at the end
-MAP_AREA_CAP_KM = S.get("map_area_cap_km", 30.0)              # coverage map: an area reaches at most this far from its grid ref
+MAKE_MAP = setting("make_map", True)                            # draw the depot coverage map at the end
+MAP_AREA_CAP_KM = setting("map_area_cap_km", 30.0)              # coverage map: an area reaches at most this far from its grid ref
 
 # Orders file columns (same as Matrix/build_matrix.py)
 DATE_COL, WEIGHT_COL, STATE_COL = "date", "Weight", "stateText"
@@ -132,7 +146,7 @@ EXCLUDE_STATES = ["Cancelled"]
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
 
 # Old "nearest" method
-PREFERRED_BONUS_KM = S["preferred_bonus_km"]  # current depot treated as this many km closer
+PREFERRED_BONUS_KM = setting("preferred_bonus_km", 15)  # current depot treated as this many km closer
 
 # ---- Depot settings --------------------------------------------------------------
 
