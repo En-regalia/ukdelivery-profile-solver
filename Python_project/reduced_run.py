@@ -11,14 +11,15 @@
 # The reduced file stands in for both ORDERS_PATH (build_matrix) and C_OUTPUT_PATH (sweep and
 # planning estimate) for this run only; .env is not changed. Everything this run writes goes
 # into its own folder, so the full-volume matrix and runs are left alone:
-#   <scenario Run folder>/Rerun_<reduced file name>/
+#   <scenario Run folder>/Rerun_<mode>_<pct>/   (e.g. Rerun_random_20pct)
 #       Matrix/            matrix and unassigned-areas check built from the reduced orders
-#       Anneal output/     Run_<stamp>/ as anneal_regional writes it
-#       Sweep output/
-#       Planning output/
+#       Anneal/            Run_<stamp>/ as anneal_regional writes it
+#       Sweep/
+#       Planning/
 # Use --out to put that folder somewhere else.
 import argparse
 import os
+import re
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -49,9 +50,40 @@ def ask_orders_path():
 
 
 def default_out_dir(orders):
-    """Rerun_<stem> next to the "Reduced orders" folder, i.e. inside the scenario Run folder."""
+    """Rerun_<mode>_<pct> next to the "Reduced orders" folder, i.e. inside the scenario Run folder.
+    The "Orders_" prefix and the run stamp are dropped from the file name: the Run folder already
+    carries the stamp, and Windows paths stop at 260 characters."""
     base = orders.parent.parent if orders.parent.name == "Reduced orders" else orders.parent
-    return base / f"Rerun_{orders.stem}"
+    short = re.sub(r"_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}$", "", re.sub(r"^Orders_", "", orders.stem))
+    return base / f"Rerun_{short or orders.stem}"
+
+
+# Longest path a run writes below OUT_DIR, e.g.
+#   Planning/Run_2026-11-30_10-43/Example_maps/Bristol Outbase/2026-W42_2-Tue_Bristol Outbase_HGV_vehicle_12_planned.png
+LONGEST_BELOW = 120
+WIN_MAX_PATH = 259          # Windows MAX_PATH (260) less the terminating character
+
+
+def windows_long_paths_on():
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\FileSystem") as k:
+            return winreg.QueryValueEx(k, "LongPathsEnabled")[0] == 1
+    except Exception:
+        return False
+
+
+def check_path_length(out_dir):
+    """Stop before the long steps if the output files would pass Windows' 260-character path limit."""
+    if os.name != "nt" or windows_long_paths_on():
+        return
+    longest = len(str(out_dir)) + 1 + LONGEST_BELOW
+    if longest > WIN_MAX_PATH:
+        raise SystemExit(
+            f"Output paths would be about {longest} characters, over Windows' 260 limit, so saving would fail "
+            f"partway through.\n  Output folder ({len(str(out_dir))} characters): {out_dir}\n"
+            "Use a shorter folder with --out, e.g.  python reduced_run.py \"<orders csv>\" --out C:/runs/r20\n"
+            "or turn on Windows long paths (LongPathsEnabled), which needs admin rights.")
 
 
 args = parse_args()
@@ -93,11 +125,12 @@ if not clean(os.getenv("DEPOT_ASSIGNED")) or not DEPOT_ASSIGNED.is_file():
     raise SystemExit(f"Depot assignment file not found: DEPOT_ASSIGNED={os.getenv('DEPOT_ASSIGNED')}\n"
                      "Run full_run.py (or Matrix/assign_depot.py) first, or point DEPOT_ASSIGNED in .env at it.")
 
-OUT_DIR = Path(clean(args.out)) if args.out else default_out_dir(ORDERS)
+OUT_DIR = (Path(clean(args.out)) if args.out else default_out_dir(ORDERS)).resolve()
+check_path_length(OUT_DIR)
 folders = {
-    "A_OUTPUT_DIR": OUT_DIR / "Anneal output",
-    "S_OUTPUT_DIR": OUT_DIR / "Sweep output",
-    "P_OUTPUT_DIR": OUT_DIR / "Planning output",
+    "A_OUTPUT_DIR": OUT_DIR / "Anneal",
+    "S_OUTPUT_DIR": OUT_DIR / "Sweep",
+    "P_OUTPUT_DIR": OUT_DIR / "Planning",
 }
 for folder in [*folders.values(), OUT_DIR / "Matrix"]:
     folder.mkdir(parents=True, exist_ok=True)
