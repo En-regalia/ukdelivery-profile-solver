@@ -28,12 +28,19 @@ EXCLUDE_STATES = ["Cancelled"]
 
 # ---- Helpers --------------------------------------------------------------
 def read_csv_any(path):
-    for enc in ("utf-8-sig", "cp1252"):
-        try:
-            return pd.read_csv(path, dtype=str, keep_default_na=False, encoding=enc)
-        except UnicodeDecodeError:
-            continue
-    return pd.read_csv(path, dtype=str, keep_default_na=False, encoding="latin-1")
+    """Read a CSV whatever encoding it was saved in. A row with more fields than the header stops
+    the run with the file and line named (usually the wrong file, or a comma in an unquoted field)."""
+    try:
+        for enc in ("utf-8-sig", "cp1252"):
+            try:
+                return pd.read_csv(path, dtype=str, keep_default_na=False, encoding=enc)
+            except UnicodeDecodeError:
+                continue
+        return pd.read_csv(path, dtype=str, keep_default_na=False, encoding="latin-1")
+    except pd.errors.ParserError as e:
+        raise SystemExit(f"Could not read {path}:\n  {e}\n"
+                         "Check it is the right file (a CSV, not an Excel workbook) and that text fields "
+                         "containing commas are in quotes.")
 
 
 def to_num(s):

@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # settings.py sit
 from settings import TEAM_CODES
 TEAM_TO_DEPOT = TEAM_CODES     # settings.toml [depots.team_codes] (was TEAM_TO_DEPOT in .env)
 
-STAMP = datetime.now().strftime("%Y-%m-%d_%H-%M")
+STAMP = datetime.now().strftime("%m-%d_%H-%M")
 
 AREA, DEPOT, EAST, NORTH = "Postcode Area", "Depot", "GRIDE_Ave", "GRIDN_Ave"
 TEAM, STATE = "teamNames", "stateText"

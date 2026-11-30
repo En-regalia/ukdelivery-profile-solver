@@ -80,7 +80,7 @@ load_dotenv()
 ANNEAL_FOLDER = Path(os.getenv("A_OUTPUT_DIR"))        # folder with Anneal_*_Regional_*.xlsx
 OUTPUT_DIR = Path(os.getenv("P_OUTPUT_DIR"))
 SWEEP_FOLDER = Path(os.getenv("S_OUTPUT_DIR")) if os.getenv("S_OUTPUT_DIR") else None   # sweep output folder
-RUN_STAMP = datetime.now().strftime("%Y-%m-%d_%H-%M")
+RUN_STAMP = datetime.now().strftime("%m-%d_%H-%M")
 
 # ---- Settings -------------------------------------------------------------
 
@@ -1463,7 +1463,8 @@ def main():
         for kind, v in example_routes:
             depot_dir = example_dir / safe_name(v["Depot"])      # one folder per depot
             depot_dir.mkdir(exist_ok=True)
-            name = (f"{date_tag(v['Week'], v['Day'])}_{v['Depot']}_{v['Type']}_vehicle_{v['Vehicle']}_{kind}.png")
+            # short: the depot is the folder name, and Windows paths stop at 260 characters
+            name = f"{date_tag(v['Week'], v['Day'])}_{v['Type']}{v['Vehicle']}_{kind}.png"
             comp, _ = comparator_route(v, actual)
             png = draw_route_map(kind, v, coords, depot_xy, outline, depot_dir / safe_name(name),
                                  [comp] if comp is not None else [])

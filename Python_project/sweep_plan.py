@@ -42,7 +42,7 @@ if _missing:
     raise SystemExit(f"Missing in .env: {', '.join(_missing)}. Add them, e.g. "
                      "S_OUTPUT_DIR=C:\\path\\to\\sweep output folder")
 S_OUTPUT_DIR = Path(os.getenv("S_OUTPUT_DIR"))      # sweep output folder (new variable)
-RUN_STAMP = datetime.now().strftime("%Y-%m-%d_%H-%M")
+RUN_STAMP = datetime.now().strftime("%m-%d_%H-%M")
 
 # ---- Settings ---------------------------------------------------------------------------------------
 # Values come from settings.toml [sweep] and [patterns]; see the notes there.

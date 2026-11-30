@@ -30,7 +30,7 @@ A = SETTINGS["anneal"]
 DEPOT_NAME = A["depot"].strip() or None    # a depot name, or None = every active depot
 load_dotenv()
 OUTPUT_DIR = Path(os.environ["A_OUTPUT_DIR"])
-RUN_STAMP = datetime.now().strftime("%Y-%m-%d_%H-%M")   # set when the script starts
+RUN_STAMP = datetime.now().strftime("%m-%d_%H-%M")   # set when the script starts
 
 # Remote letters: weighted centre further than REMOTE_KM from the depot's main
 # body, and fewer than MIN_DISTRICTS weighted districts, are treated as external
