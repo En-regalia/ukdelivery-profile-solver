@@ -1,9 +1,9 @@
 """Folder layout for order data, and the run_info.txt written into every dated run folder.
 
-Order data (inputs) lives under Python_project/orders/:
-    orders/raw/               the raw export (RAW_PATH)
-    orders/consolidated/      consolidate_builders.py output (C_OUTPUT_PATH, ORDERS_PATH)
-    orders/volume_reduction/  scenario_reduction.py reduced order files, e.g. 20Rand_11-30_14-05.csv
+Order data (inputs) lives under Python_project/Data/:
+    Data/raw/               the raw export (RAW_PATH)
+    Data/consolidated/      consolidate_builders.py output (C_OUTPUT_PATH, ORDERS_PATH)
+    Data/volume_reduction/  scenario_reduction.py reduced order files, e.g. 20Rand_11-30_14-05.csv
                               (V_ORDERS_DIR); the rows taken out go to its removed/ subfolder
 Outputs go to a dated run folder, Run_<MM-DD_HH-MM>, holding run_info.txt and the step subfolders.
 """
@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parent
-ORDERS_DIR = PROJECT_DIR / "orders"
+ORDERS_DIR = PROJECT_DIR / "Data"
 MODE_NAMES = {"Blanket": "Blanket", "Rand": "Random orders", "Furth": "Area, furthest first",
               "Near": "Area, nearest first"}
 
@@ -24,7 +24,7 @@ def env_path(key):
 
 
 def volume_orders_dir():
-    """Folder for the reduced order files: V_ORDERS_DIR, else orders/volume_reduction."""
+    """Folder for the reduced order files: V_ORDERS_DIR, else Data/volume_reduction."""
     return Path(env_path("V_ORDERS_DIR") or ORDERS_DIR / "volume_reduction")
 
 

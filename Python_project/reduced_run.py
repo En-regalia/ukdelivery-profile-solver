@@ -5,7 +5,7 @@
 # existing depot assignment file (DEPOT_ASSIGNED in .env) is reused as it is.
 #
 # Run, for example:
-#   python reduced_run.py "C:/.../Python_project/orders/volume_reduction/10Blanket_11-27_10-00.csv"
+#   python reduced_run.py "C:/.../Python_project/Data/volume_reduction/10Blanket_11-27_10-00.csv"
 # or with no argument, and paste the path when asked.
 #
 # The reduced file stands in for both ORDERS_PATH (build_matrix) and C_OUTPUT_PATH (sweep and
@@ -38,7 +38,7 @@ def parse_args():
     p = argparse.ArgumentParser(
         description="Rerun matrix, anneal, sweep and planning estimate on a reduced-volume orders file.")
     p.add_argument("orders", nargs="?",
-                   help="reduced orders CSV (orders/volume_reduction/<pct><Mode>_<MM-DD_HH-MM>.csv). "
+                   help="reduced orders CSV (Data/volume_reduction/<pct><Mode>_<MM-DD_HH-MM>.csv). "
                         "Asked for if left out.")
     p.add_argument("--out", help="folder for this run's outputs "
                                  "(default: R_OUTPUT_DIR/Run_<MM-DD_HH-MM>)")
@@ -119,7 +119,7 @@ def check_orders_file(path):
         head = f.read(4)
     if head[:2] == b"PK":
         raise SystemExit(f"{path.name} is an Excel workbook (or other zip file), not a CSV. Use the "
-                         "<pct><Mode>_<MM-DD_HH-MM>.csv file in orders/volume_reduction.")
+                         "<pct><Mode>_<MM-DD_HH-MM>.csv file in Data/volume_reduction.")
     try:
         cols = pd.read_csv(path, nrows=0, encoding="utf-8-sig").columns
     except UnicodeDecodeError:
@@ -131,7 +131,7 @@ def check_orders_file(path):
     if missing:
         raise SystemExit(f"{path.name} does not look like an orders file: {len(cols)} columns, missing {missing}.\n"
                          f"Columns found: {', '.join(map(str, cols[:10]))}{' ...' if len(cols) > 10 else ''}\n"
-                         "Use a <pct><Mode>_<MM-DD_HH-MM>.csv file in orders/volume_reduction "
+                         "Use a <pct><Mode>_<MM-DD_HH-MM>.csv file in Data/volume_reduction "
                          "(not one in its removed/ folder, the Scenario_reduction workbook or a summary CSV).")
 
 
