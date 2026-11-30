@@ -81,6 +81,9 @@ ANNEAL_FOLDER = Path(os.getenv("A_OUTPUT_DIR"))        # folder with Anneal_*_Re
 OUTPUT_DIR = Path(os.getenv("P_OUTPUT_DIR"))
 SWEEP_FOLDER = Path(os.getenv("S_OUTPUT_DIR")) if os.getenv("S_OUTPUT_DIR") else None   # sweep output folder
 RUN_STAMP = datetime.now().strftime("%m-%d_%H-%M")
+# RUN_SUBFOLDER=0 (set by reduced_run.py): save straight into the output folder, no Run_<stamp>
+# subfolder, to keep Windows paths short. The stamp stays in every file name.
+RUN_SUBFOLDER = os.getenv("RUN_SUBFOLDER", "1").strip() != "0"
 
 # ---- Settings -------------------------------------------------------------
 
@@ -294,20 +297,31 @@ def choose_orders_path():
     return check_csv(answer.strip().strip('"').strip("'"))
 
 
+def plan_files(source):
+    """depot -> plan file. source is a folder of Anneal_*_Regional_*.xlsx files, or one such file.
+    A folder holding several runs' files (RUN_SUBFOLDER=0) gives the newest file per depot."""
+    source = Path(source)
+    files = [source] if source.is_file() else sorted(source.glob(PLAN_GLOB), key=lambda f: f.stat().st_mtime)
+    out = {}
+    for f in files:                                  # oldest first, so the newest file per depot wins
+        out[str(pd.read_excel(f, sheet_name="Summary").loc[0, "Depot"]).strip()] = f
+    return out
+
+
 def load_plan(source):
     """depot -> (area -> new days, set of pallet-network areas).
 
-    source is a folder of Anneal_*_Regional_*.xlsx files, or one such file.
+    source is a folder of Anneal_*_Regional_*.xlsx files, or one such file (newest file per depot).
     """
     source = Path(source)
-    files = [source] if source.is_file() else sorted(source.glob(PLAN_GLOB))
+    by_depot = plan_files(source)
+    files = list(by_depot.values())
     if not files:
         raise SystemExit(f"No plan files ({PLAN_GLOB}) in {source}\n"
                          "Without a plan every order would go to the pallet network. "
                          "Pick a run folder that holds the anneal or sweep workbooks.")
     plans = {}
-    for f in files:
-        depot = str(pd.read_excel(f, sheet_name="Summary").loc[0, "Depot"]).strip()
+    for depot, f in by_depot.items():
         dist = pd.read_excel(f, sheet_name="Districts", dtype=str).fillna("")
         outl = pd.read_excel(f, sheet_name="Outliers", dtype=str).fillna("")
         new = {}
@@ -1452,12 +1466,12 @@ def main():
     pivot = pivot.reindex(columns=DAYS)
     tables["Pivot"] = pivot.reset_index().to_dict("records")
 
-    run_dir = OUTPUT_DIR / f"Run_{RUN_STAMP}"
+    run_dir = OUTPUT_DIR / f"Run_{RUN_STAMP}" if RUN_SUBFOLDER else OUTPUT_DIR
     run_dir.mkdir(parents=True, exist_ok=True)
 
     example_routes = pick_example_routes(planned_vehicles)
     if example_routes:
-        example_dir = OUTPUT_DIR / f"Run_{RUN_STAMP}" / "Example_maps"
+        example_dir = run_dir / "Example_maps"
         example_dir.mkdir(parents=True, exist_ok=True)
         outline = load_uk_outline()
         for kind, v in example_routes:

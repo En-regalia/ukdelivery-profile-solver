@@ -13,7 +13,8 @@
 # into its own folder, so the full-volume matrix and runs are left alone:
 #   <scenario Run folder>/<pct><Mode>/   (e.g. Run_11-27_17-28/20Rand)
 #       Matrix/            matrix and unassigned-areas check built from the reduced orders
-#       Anneal/            Run_<stamp>/ as anneal_regional writes it
+#       Anneal/            the anneal workbooks and maps, straight in the folder (no Run_<stamp>
+#                          subfolder; each file name carries its stamp, the newest per depot is used)
 #       Sweep/
 #       Plan/
 # Use --out to put that folder somewhere else.
@@ -57,10 +58,12 @@ def default_out_dir(orders):
     return base / (short or orders.stem)
 
 
-# Longest path a run writes below OUT_DIR (with Bristol_Outbase, the longest depot name), e.g.
-#   Plan/Run_11-30_10-43/Example_maps/Bristol_Outbase/2026-W42_2-Tue_HGV12_Longest.png   (82)
-#   Sweep/Run_11-30_10-43/Anneal_Bristol_Outbase_Regional_Sweep_11-30_10-43.xlsx         (76)
-LONGEST_BELOW = 85
+# Longest paths a run writes below OUT_DIR (files sit straight in Anneal, Sweep and Plan, no Run_ folder;
+# Bristol_Outbase is the longest depot name):
+#   workbook  Sweep/Anneal_Bristol_Outbase_Regional_Sweep_11-30_12-32.xlsx       (61)
+#   picture   Plan/Example_maps/Bristol_Outbase/2026-W42_2-Tue_HGV12_Longest.png  (66)
+LONGEST_XLSX, LONGEST_FILE = 61, 66
+EXCEL_MAX_PATH = 218        # Excel will not open a workbook whose full path is longer
 WIN_MAX_PATH = 259          # Windows MAX_PATH (260) less the terminating character
 
 
@@ -74,16 +77,23 @@ def windows_long_paths_on():
 
 
 def check_path_length(out_dir):
-    """Stop before the long steps if the output files would pass Windows' 260-character path limit."""
-    if os.name != "nt" or windows_long_paths_on():
+    """Stop before the long steps if a workbook path would pass Excel's 218 characters, or any file
+    Windows' 260 (unless Windows long paths are on)."""
+    if os.name != "nt":
         return
-    longest = len(str(out_dir)) + 1 + LONGEST_BELOW
-    if longest > WIN_MAX_PATH:
+    n = len(str(out_dir)) + 1
+    over = []
+    if n + LONGEST_XLSX > EXCEL_MAX_PATH:
+        over.append(f"workbooks about {n + LONGEST_XLSX} characters (Excel opens up to {EXCEL_MAX_PATH})")
+    if n + LONGEST_FILE > WIN_MAX_PATH and not windows_long_paths_on():
+        over.append(f"map pictures about {n + LONGEST_FILE} characters (Windows allows up to 260)")
+    if over:
         raise SystemExit(
-            f"Output paths would be about {longest} characters, over Windows' 260 limit, so saving would fail "
-            f"partway through.\n  Output folder ({len(str(out_dir))} characters): {out_dir}\n"
-            "Use a shorter folder with --out, e.g.  python reduced_run.py \"<orders csv>\" --out C:/runs/r20\n"
-            "or turn on Windows long paths (LongPathsEnabled), which needs admin rights.")
+            "Output paths would be too long: " + "; ".join(over) + ".\n"
+            f"  Output folder ({len(str(out_dir))} characters): {out_dir}\n"
+            f"Keep the output folder to {EXCEL_MAX_PATH - 1 - LONGEST_XLSX} characters or less: shorten "
+            "R_OUTPUT_DIR in .env or the scenario folder names, or use --out, e.g.  "
+            "python reduced_run.py \"<orders csv>\" --out C:/runs/r20")
 
 
 args = parse_args()
@@ -137,6 +147,7 @@ for folder in [*folders.values(), OUT_DIR / "Matrix"]:
 
 # The scripts read these at import, so they are set before the imports below.
 # os.environ wins over .env: the scripts' own load_dotenv() calls do not override it.
+os.environ["RUN_SUBFOLDER"] = "0"                        # files straight into Anneal/Sweep/Plan (short paths)
 os.environ["ORDERS_PATH"] = str(ORDERS)                  # build_matrix
 os.environ["C_OUTPUT_PATH"] = str(ORDERS)                # sweep and planning estimate (orders prompt default)
 os.environ["MATRIX_OUT"] = str(OUT_DIR / "Matrix" / f"Matrix_{ORDERS.stem}.csv")
@@ -169,11 +180,11 @@ def step(title, fn):
 def sweep_newest_anneal():
     """Step 3 without the "Enter the number to use" prompt: the sweep takes the newest anneal run.
 
-    Same as in full_run.py. Step 2 has just written its Run_<stamp> folder into this run's own
+    Same as in full_run.py. Step 2 has just saved its workbooks straight into this run's own
     anneal folder, so the newest run is that one. planning_estimate.AUTO is switched on for the
     sweep only and put back afterwards, so step 4 still asks as it does in full_run.py.
     """
-    expected = anneal_regional.OUTPUT_DIR / f"Run_{anneal_regional.RUN_STAMP}"   # folder step 2 wrote
+    expected = anneal_regional.OUTPUT_DIR            # step 2 saves straight into it (RUN_SUBFOLDER=0)
     saved_auto = planning_estimate.AUTO
     saved_choose = planning_estimate.choose_plan_source
 

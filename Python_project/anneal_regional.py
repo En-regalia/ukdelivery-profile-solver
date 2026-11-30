@@ -31,6 +31,9 @@ DEPOT_NAME = A["depot"].strip() or None    # a depot name, or None = every activ
 load_dotenv()
 OUTPUT_DIR = Path(os.environ["A_OUTPUT_DIR"])
 RUN_STAMP = datetime.now().strftime("%m-%d_%H-%M")   # set when the script starts
+# RUN_SUBFOLDER=0 (set by reduced_run.py): save straight into the output folder, no Run_<stamp>
+# subfolder, to keep Windows paths short. The stamp stays in every file name.
+RUN_SUBFOLDER = os.getenv("RUN_SUBFOLDER", "1").strip() != "0"
 
 # Remote letters: weighted centre further than REMOTE_KM from the depot's main
 # body, and fewer than MIN_DISTRICTS weighted districts, are treated as external
@@ -573,8 +576,8 @@ def main():
     depots = [d for d in in_matrix if is_active(d)] if DEPOT_NAME is None else [DEPOT_NAME]
     print(f"Depots to run: {', '.join(depots)}")
 
-    # One dated folder per run
-    run_dir = OUTPUT_DIR / f"Run_{RUN_STAMP}"
+    # One dated folder per run (or the output folder itself, RUN_SUBFOLDER=0)
+    run_dir = OUTPUT_DIR / f"Run_{RUN_STAMP}" if RUN_SUBFOLDER else OUTPUT_DIR
     run_dir.mkdir(parents=True, exist_ok=True)
     print(f"Saving this run to: {run_dir}")
     

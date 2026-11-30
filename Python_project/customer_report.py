@@ -588,6 +588,12 @@ def fill_table(V):
     return pd.DataFrame(rows)
 
 
+def locked_message(path):
+    return (f"WARNING: could not open {path}: it is locked, usually because it is open in Excel or "
+            "OneDrive is still syncing it. Close it in Excel (or wait for OneDrive) and run again to "
+            "include it. The report carries on without it.")
+
+
 def step_outputs(plan_source):
     """Key figures from each step's own output, for the detail sheet. Missing files are skipped."""
     out = {}
@@ -605,20 +611,32 @@ def step_outputs(plan_source):
                         [c for c in ["Postcode Area", "Current depot", "Depot", "Km to depot", "Review"] if c in a.columns]]
     src = Path(plan_source) if plan_source else None
     if src and src.exists():
-        files = [src] if src.is_file() else sorted(src.glob("Anneal_*_Regional_*.xlsx"))
+        import planning_estimate as pe
+        try:
+            files = list(pe.plan_files(src).values())     # newest plan file per depot
+        except PermissionError as e:
+            print(locked_message(e.filename))
+            files = []
         summ = []
         for f in files:
             try:
                 s = pd.read_excel(f, sheet_name="Summary")
                 s.insert(0, "File", f.name)
                 summ.append(s)
+            except PermissionError:
+                print(locked_message(f))
             except Exception as e:   # a damaged file should not stop the report
                 print(f"Could not read {f.name} Summary: {e}")
         if summ:
             out["Day plan (anneal or sweep) per depot: Summary sheets"] = pd.concat(summ, ignore_index=True)
         folder = src if src.is_dir() else src.parent
-        for f in sorted(folder.glob("Sweep_comparison_*.xlsx"))[-1:]:
-            out[f"Sweep comparison ({f.name})"] = pd.read_excel(f, sheet_name="Summary")
+        # Sweep comparison: Sweep_<stamp>.xlsx (Sweep_comparison_<stamp>.xlsx in older runs), newest one
+        cmp_files = [f for f in folder.glob("Sweep_*.xlsx") if not f.name.startswith("~$")]
+        for f in sorted(cmp_files, key=lambda f: f.stat().st_mtime)[-1:]:
+            try:
+                out[f"Sweep comparison ({f.name})"] = pd.read_excel(f, sheet_name="Summary")
+            except PermissionError:
+                print(locked_message(f))
     return out
 
 
