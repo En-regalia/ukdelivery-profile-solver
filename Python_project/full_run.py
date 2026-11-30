@@ -18,8 +18,8 @@ if OUT_DIR:
         os.environ[key] = str(OUT_DIR / sub)
     os.environ["RUN_SUBFOLDER"] = "0"              # files straight into Anneal/Sweep/Plan
 
-import common.matrix_common as matrix_common
-from common.matrix_common import ask_skip, select_matrix_path
+import matrix_common
+from matrix_common import ask_skip, select_matrix_path
 
 import Matrix.assign_depot
 import Matrix.build_matrix

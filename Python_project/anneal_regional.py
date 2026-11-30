@@ -17,10 +17,10 @@ import numpy as np
 import pandas as pd
 from sklearn.cluster import KMeans
 
-from common.matrix_common import (AREA, DAYS, DEPOT, EAST, NORTH,
+from matrix_common import (AREA, DAYS, DEPOT, EAST, NORTH,
                            PATTERNS, district_new_loads, load_matrix,
                            select_matrix_path, zone_loads,closed_tour_km)
-from common.maps_common import add_maps_sheet, load_uk_outline, plot_depot_maps
+from maps_common import add_maps_sheet, load_uk_outline, plot_depot_maps
 
 
 # ---- Settings -------------------------------------------------------------

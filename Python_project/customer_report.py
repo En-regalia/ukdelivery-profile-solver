@@ -36,7 +36,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from common.matrix_common import DAYS
+from matrix_common import DAYS
 from settings import (SETTINGS, SETTINGS_PATH, CLOSING_DEPOTS, LOCKED_DEPOTS,
                       fleet_caps, is_active)
 
