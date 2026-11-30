@@ -5,22 +5,23 @@
 # existing depot assignment file (DEPOT_ASSIGNED in .env) is reused as it is.
 #
 # Run, for example:
-#   python reduced_run.py "C:/.../volume_reduction/Run_11-27_10-00/Orders/10Blanket_11-27_10-00.csv"
+#   python reduced_run.py "C:/.../Python_project/Data/volume_reduction/10Blanket_11-27_10-00.csv"
 # or with no argument, and paste the path when asked.
 #
 # The reduced file stands in for both ORDERS_PATH (build_matrix) and C_OUTPUT_PATH (sweep and
 # planning estimate) for this run only; .env is not changed. Everything this run writes goes
-# into its own folder, so the full-volume matrix and runs are left alone:
-#   <scenario Run folder>/<pct><Mode>/   (e.g. Run_11-27_17-28/20Rand)
+# into one dated folder, so the full-volume matrix and runs are left alone:
+#   R_OUTPUT_DIR/Run_<MM-DD_HH-MM>/
+#       run_info.txt       when, source data file, reduction method, depot file, key settings
 #       Matrix/            matrix and unassigned-areas check built from the reduced orders
-#       Anneal/            the anneal workbooks and maps, straight in the folder (no Run_<stamp>
-#                          subfolder; each file name carries its stamp, the newest per depot is used)
+#       Anneal/            the anneal workbooks and maps, straight in the folder (no Run_ subfolder)
 #       Sweep/
 #       Plan/
 # Use --out to put that folder somewhere else.
 import argparse
 import os
 import re
+from datetime import datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -35,10 +36,10 @@ def parse_args():
     p = argparse.ArgumentParser(
         description="Rerun matrix, anneal, sweep and planning estimate on a reduced-volume orders file.")
     p.add_argument("orders", nargs="?",
-                   help="reduced orders CSV (Orders/<pct><Mode>_<MM-DD_HH-MM>.csv). "
+                   help="reduced orders CSV (Data/volume_reduction/<pct><Mode>_<MM-DD_HH-MM>.csv). "
                         "Asked for if left out.")
     p.add_argument("--out", help="folder for this run's outputs "
-                                 "(default: <pct><Mode> in the scenario Run folder)")
+                                 "(default: R_OUTPUT_DIR/Run_<MM-DD_HH-MM>)")
     return p.parse_args()
 
 
@@ -50,12 +51,13 @@ def ask_orders_path():
         print(f"File not found: {path}")
 
 
-def default_out_dir(orders):
-    """<scenario Run folder>/<pct><Mode>, e.g. Run_11-27_17-28/20Rand: the order file name without its
-    stamp (the Run folder already carries it). Short, because Windows paths stop at 260 characters."""
-    base = orders.parent.parent if orders.parent.name in ("Orders", "Reduced orders") else orders.parent
-    short = re.sub(r"_(\d{4}-)?\d{2}-\d{2}_\d{2}-\d{2}$", "", re.sub(r"^Orders_", "", orders.stem))
-    return base / (short or orders.stem)
+def default_out_dir():
+    """R_OUTPUT_DIR/Run_<MM-DD_HH-MM>: one dated output folder per run, whatever the orders file."""
+    base = clean(os.getenv("R_OUTPUT_DIR"))
+    if not base:
+        raise SystemExit("R_OUTPUT_DIR is not set in .env (the volume reduction output folder). "
+                         "Set it, or give an output folder with --out.")
+    return Path(base) / f"Run_{datetime.now():%m-%d_%H-%M}"
 
 
 # Longest paths a run writes below OUT_DIR (files sit straight in Anneal, Sweep and Plan, no Run_ folder;
@@ -112,20 +114,20 @@ def check_orders_file(path):
         head = f.read(4)
     if head[:2] == b"PK":
         raise SystemExit(f"{path.name} is an Excel workbook (or other zip file), not a CSV. Use the "
-                         "<pct><Mode>_<MM-DD_HH-MM>.csv file in the 'Orders' folder of the scenario run.")
+                         "<pct><Mode>_<MM-DD_HH-MM>.csv file in Data/volume_reduction.")
     try:
         cols = pd.read_csv(path, nrows=0, encoding="utf-8-sig").columns
     except UnicodeDecodeError:
         raise SystemExit(f"{path.name} is not UTF-8 text, so it is not an untouched file from scenario_reduction.py "
                          "(was it opened and saved in Excel?). Run scenario_reduction.py again, or use its "
-                         "Orders/<pct><Mode>_<MM-DD_HH-MM>.csv without opening it in Excel.")
+                         "<pct><Mode>_<MM-DD_HH-MM>.csv without opening it in Excel.")
     need = ["date", "Weight", "stateText", "Postcode Area"]
     missing = [c for c in need if c not in [str(c).strip() for c in cols]]
     if missing:
         raise SystemExit(f"{path.name} does not look like an orders file: {len(cols)} columns, missing {missing}.\n"
                          f"Columns found: {', '.join(map(str, cols[:10]))}{' ...' if len(cols) > 10 else ''}\n"
-                         "Use the <pct><Mode>_<MM-DD_HH-MM>.csv file in the 'Orders' folder "
-                         "(not the 'Removed' folder, the Scenario_reduction workbook or a summary CSV).")
+                         "Use a <pct><Mode>_<MM-DD_HH-MM>.csv file in Data/volume_reduction "
+                         "(not one in its removed/ folder, the Scenario_reduction workbook or a summary CSV).")
 
 
 check_orders_file(ORDERS)
@@ -135,7 +137,7 @@ if not clean(os.getenv("DEPOT_ASSIGNED")) or not DEPOT_ASSIGNED.is_file():
     raise SystemExit(f"Depot assignment file not found: DEPOT_ASSIGNED={os.getenv('DEPOT_ASSIGNED')}\n"
                      "Run full_run.py (or Matrix/assign_depot.py) first, or point DEPOT_ASSIGNED in .env at it.")
 
-OUT_DIR = (Path(clean(args.out)) if args.out else default_out_dir(ORDERS)).resolve()
+OUT_DIR = (Path(clean(args.out)) if args.out else default_out_dir()).resolve()
 check_path_length(OUT_DIR)
 folders = {
     "A_OUTPUT_DIR": OUT_DIR / "Anneal",
@@ -144,6 +146,12 @@ folders = {
 }
 for folder in [*folders.values(), OUT_DIR / "Matrix"]:
     folder.mkdir(parents=True, exist_ok=True)
+
+from run_info import write_run_info, reduction_method
+write_run_info(OUT_DIR, "reduced_run.py", [
+    ("Source data", ORDERS), ("Method", reduction_method(ORDERS) or "not from the file name"),
+    ("Depot file", f"{DEPOT_ASSIGNED} (reused, not reassigned)"),
+    ("Steps", "build matrix, anneal, sweep, planning estimate"), ("Output", OUT_DIR)])
 
 # The scripts read these at import, so they are set before the imports below.
 # os.environ wins over .env: the scripts' own load_dotenv() calls do not override it.

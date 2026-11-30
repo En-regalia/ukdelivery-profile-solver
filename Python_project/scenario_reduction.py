@@ -27,10 +27,11 @@ Checks: the 0% run of each mode must reproduce simulate() on the unreduced week 
 stops and says where.
 
 Also written (turn off with --export-orders none / --customer-reports none):
-  Orders/<pct><Mode>_<MM-DD_HH-MM>.csv    the whole orders CSV in its own format, reduced, e.g.
-                                          Orders/20Rand_11-27_17-28.csv (Mode: Blanket, Rand, Furth, Near);
-                                          run reduced_run.py on it to rerun the other steps
-  Removed/<pct><Mode>_<MM-DD_HH-MM>.csv   the orders taken out
+  <pct><Mode>_<MM-DD_HH-MM>.csv           the whole orders CSV in its own format, reduced, written to
+                                          Data/volume_reduction (V_ORDERS_DIR), e.g. 20Rand_11-27_17-28.csv
+                                          (Mode: Blanket, Rand, Furth, Near); run reduced_run.py on it
+  removed/<same name>                     the orders taken out (subfolder of the same folder)
+  run_info.txt                            in the Run_<stamp> output folder: source, plan, settings
   Customer_report_<stamp>_<mode>_<pct>.xlsx        customer report at the reduced volume
   Random orders uses the first seed for these.
 
@@ -482,6 +483,12 @@ def main(argv=None):
         report_rows = customer_reports(pd, pe, report_runs, removed, band_of, orders, args.plan, run_dir,
                                        stamp, seeds[0])
     out = run_dir / f"Scenario_reduction_{stamp}.xlsx"
+    from run_info import write_run_info, volume_orders_dir
+    write_run_info(run_dir, "scenario_reduction.py", [
+        ("Source data", orders_path), ("Plan", args.plan), ("Matrix", matrix_common.MATRIX_PATH),
+        ("Reductions", f"{', '.join(f'{round(p * 100)}%' for p in pcts)}; modes {', '.join(MODES)}"),
+        ("Seeds", f"{len(seeds)} (from {seeds[0]})"),
+        ("Order files", volume_orders_dir() if args.export_orders == "all" else "not written")])
 
     checks = pd.concat([
         pd.DataFrame(check_rows).assign(Section="Baseline reproduction"),
@@ -631,14 +638,14 @@ def notes_rows(args, orders_path, matrix_path, pcts, seeds, n_time, route_cap, p
              ("Route cache", f"vehicle_route memo by depot position and set of areas: {cache.misses:,} routed, "
                              f"{cache.hits:,} reused. Same values as a fresh call (baseline check uses the "
                              f"uncached routing for planning_estimate's side)"),
-             ("Reduced order files", "Orders/<pct><Mode>_<MM-DD_HH-MM>.csv: the whole orders CSV, same columns and header, "
+             ("Reduced order files", "Data/volume_reduction/<pct><Mode>_<MM-DD_HH-MM>.csv: the whole orders CSV, same columns and header, "
                                      "with the reduction applied week by week to weekday orders by the same "
                                      "rule as the scenarios (random orders: first seed), so the example weeks "
                                      "match the Scenarios sheet exactly. Weekend rows, and rows planning_estimate "
                                      "drops (unreadable date, unknown team code), are kept unchanged. Blanket "
                                      "rewrites the kg and pallet columns as plain numbers. Area modes pick the "
                                      "areas per week, so a borderline area can be removed in one week and kept "
-                                     "in another. Removed/<same name>: the rows taken out (Blanket: each "
+                                     "in another. its removed/ subfolder: the rows taken out (Blanket: each "
                                      "order's removed share). Point C_OUTPUT_PATH at an Orders file to run "
                                      "the other steps on the reduced volume"),
              ("Customer reports", "Customer_report_<stamp>_<mode>_<pct>.xlsx: customer_report.build on the "
@@ -672,7 +679,7 @@ def number_text(values):
 
 def export_orders(pd, pe, DAYS, orders_path, orders, pcts, seed, area_dep, coords, depot_xy, weeks, scen,
                   run_dir, stamp):
-    """Write Orders/<pct><Mode>_<MM-DD_HH-MM>.csv and Removed/<same name> in the raw orders format.
+    """Write <pct><Mode>_<MM-DD_HH-MM>.csv to Data/volume_reduction and the rows taken out to its removed/ subfolder, in the raw orders format.
 
     Every week in the file is reduced (weekday rows), with the same functions as the scenarios.
     Rows of the raw file are matched to load_orders rows by position: load_orders keeps the raw row
@@ -687,9 +694,11 @@ def export_orders(pd, pe, DAYS, orders_path, orders, pcts, seed, area_dep, coord
         raise SystemExit("STOP: could not match the raw orders file to load_orders rows; no order files written")
     kg_name, pal_name = raw.columns[pe.KG_COL], raw.columns[pe.PAL_COL]
     weekday_all = orders[orders["day"].isin(DAYS)]
-    out_dir, rem_dir = run_dir / "Orders", run_dir / "Removed"
-    out_dir.mkdir(exist_ok=True)
-    rem_dir.mkdir(exist_ok=True)
+    # Data, not output: the reduced files go to Data/volume_reduction (V_ORDERS_DIR), no dated folder
+    from run_info import volume_orders_dir
+    out_dir = volume_orders_dir()
+    rem_dir = out_dir / "removed"
+    rem_dir.mkdir(parents=True, exist_ok=True)
     rows = []
     for mode in MODES:
         for p in pcts:
@@ -718,7 +727,7 @@ def export_orders(pd, pe, DAYS, orders_path, orders, pcts, seed, area_dep, coord
             f_out, f_rem = out_dir / name, rem_dir / name
             kept_raw.to_csv(f_out, index=False, encoding="utf-8-sig")
             removed_raw.to_csv(f_rem, index=False, encoding="utf-8-sig")
-            print(f"Saved Orders/{f_out.name} and Removed/{f_rem.name}")
+            print(f"Saved {f_out} (removed rows: removed/{f_rem.name})")
 
             # check: reading the file back gives the scenario's reduced weekday kg in every example week
             back = pe.load_orders(f_out)
