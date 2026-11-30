@@ -8,7 +8,7 @@
 #   python reduced_run.py "C:/.../Python_project/Data/volume_reduction/10Blanket_11-27_10-00.csv"
 # or with no argument, and paste the path when asked.
 #
-# The reduced file stands in for both ORDERS_PATH (build_matrix) and C_OUTPUT_PATH (sweep and
+# The reduced file stands in for CONSOLIDATED_PATH (build_matrix, sweep and
 # planning estimate) for this run only; .env is not changed. Everything this run writes goes
 # into one dated folder, so the full-volume matrix and runs are left alone:
 #   R_OUTPUT_DIR/Run_<MM-DD_HH-MM>/
@@ -171,8 +171,7 @@ write_run_info(OUT_DIR, "reduced_run.py", [
 # The scripts read these at import, so they are set before the imports below.
 # os.environ wins over .env: the scripts' own load_dotenv() calls do not override it.
 os.environ["RUN_SUBFOLDER"] = "0"                        # files straight into Anneal/Sweep/Plan (short paths)
-os.environ["ORDERS_PATH"] = str(ORDERS)                  # build_matrix
-os.environ["C_OUTPUT_PATH"] = str(ORDERS)                # sweep and planning estimate (orders prompt default)
+os.environ["CONSOLIDATED_PATH"] = str(ORDERS)            # build_matrix, sweep and planning estimate (orders prompt default)
 os.environ["MATRIX_OUT"] = str(OUT_DIR / "Matrix" / f"Matrix_{ORDERS.stem}.csv")
 os.environ["CHECK_OUT"] = str(OUT_DIR / "Matrix" / f"Unassigned_areas_{ORDERS.stem}.csv")
 for key, folder in folders.items():

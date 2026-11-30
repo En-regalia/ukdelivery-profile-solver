@@ -176,11 +176,11 @@ tolerance_km = 15           # a depot is eligible only if it is at least this ma
 max_km = 150                # an area further than this from its nearest depot is flagged, not assigned
 max_route_km = 400.0        # route cap: the closed loop depot -> area -> depot must fit within this...
 route_caps_from_orders = true   # ...and within each depot's truck cap from its actual routes in the raw orders
-                                # file (C_OUTPUT_PATH), worked out as planning_estimate.py does ([routes] route_pct)
+                                # file (CONSOLIDATED_PATH), worked out as planning_estimate.py does ([routes] route_pct)
 # Capacity per depot per day is its [fleet] (vehicles by type) times a load per vehicle:
 #   "nominal" = the full [vehicles] kg and pallets, as if every vehicle were filled to the limit daily.
 #   "actual"  = the depot's average kg and pallets per actual route of that type in the raw orders
-#               (C_OUTPUT_PATH): what its vehicles really carry with the stops and km they run.
+#               (CONSOLIDATED_PATH): what its vehicles really carry with the stops and km they run.
 # capacity_basis applies to every depot not listed in [assignment.capacity_basis_by_depot].
 # A depot on "actual" (or with a kg target) is also "strict": flagged fallback areas cannot take it
 # over capacity; they go to the next-nearest depot or the pallet network instead.
@@ -193,7 +193,7 @@ fallback_to_nearest = true
 # What happens to an area whose nearest depot is at its kg target ([assignment.max_kg_per_week]):
 # "next" = it goes to the next-nearest depot with room, flagged; "pallet" = pallet network, flagged.
 over_target = "next"
-# Column in the orders file (ORDERS_PATH) with pallets per order. Leave "" if there is none:
+# Column in the orders file (CONSOLIDATED_PATH) with pallets per order. Leave "" if there is none:
 # the pallet limit is then not checked, and the run says so.
 pallet_col = ""
 

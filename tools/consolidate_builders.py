@@ -1,16 +1,20 @@
 """Consolidate builder orders: same builder, same full postcode, same ISO week.
 Unmatched orders and orders in EXCLUDE_STATES pass through unchanged."""
+import os
+import sys
 from pathlib import Path
 
 import pandas as pd
-import os
 from dotenv import load_dotenv
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # run_info.py sits one folder up
+from run_info import pick_raw_file, consolidated_path
 
 # ---- Settings -------------------------------------------------------------
 load_dotenv()
-RAW_PATH = Path(os.environ["RAW_PATH"])
+# The raw export is read from Python_project/Data/raw (no RAW_PATH in .env any more): see main()
 KEYWORD_PATH = Path(os.environ["KEYWORD_PATH"])
-OUTPUT_PATH = Path(os.environ["C_OUTPUT_PATH"])
+OUTPUT_PATH = consolidated_path(required=True)   # CONSOLIDATED_PATH in .env
 SUMMARY_PATH = Path(os.environ["C_SUMMARY_PATH"])
 
 # Columns searched for builder keywords (a match in any of them counts)
@@ -54,7 +58,8 @@ def match_builder(text, pairs):
 
 # ---- Main -----------------------------------------------------------------
 def main():
-    raw = pd.read_csv(RAW_PATH, dtype=str, keep_default_na=False)
+    raw_path = pick_raw_file()
+    raw = pd.read_csv(raw_path, dtype=str, keep_default_na=False)
 
     required = MATCH_COLUMNS + [POSTCODE_COL, DATE_COL, WEIGHT_COL,
                                 PALLET_COL, STATE_COL]
@@ -114,6 +119,7 @@ def main():
 
     print(summary.to_string(index=False))
     print()
+    print(f"Raw file:                 {raw_path.name}")
     print(f"Raw orders in:            {len(raw)}")
     print(f"Builder orders matched:   {len(matched)}")
     print(f"Unmatched (unchanged):    {(work['builder'] == '').sum()}")

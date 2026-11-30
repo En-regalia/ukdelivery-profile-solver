@@ -1,8 +1,8 @@
 """Folder layout for order data, and the run_info.txt written into every dated run folder.
 
 Order data (inputs) lives under Python_project/Data/:
-    Data/raw/               the raw export (RAW_PATH)
-    Data/consolidated/      consolidate_builders.py output (C_OUTPUT_PATH, ORDERS_PATH)
+    Data/raw/               the raw export (found by pick_raw_file(), no .env setting)
+    Data/consolidated/      consolidate_builders.py output, read by the other scripts (CONSOLIDATED_PATH)
     Data/volume_reduction/  scenario_reduction.py reduced order files, e.g. 20Rand_11-30_14-05.csv
                               (V_ORDERS_DIR); the rows taken out go to its removed/ subfolder
 Outputs go to a dated run folder, Run_<MM-DD_HH-MM>, holding run_info.txt and the step subfolders.
@@ -21,6 +21,60 @@ MODE_NAMES = {"Blanket": "Blanket", "Rand": "Random orders", "Furth": "Area, fur
 
 def env_path(key):
     return (os.getenv(key) or "").strip().strip('"').strip("'")
+
+
+RAW_EXTS = {".csv"}
+OLD_ORDER_VARS = ("C_OUTPUT_PATH", "ORDERS_PATH")   # replaced by CONSOLIDATED_PATH
+_warned = []
+
+
+def consolidated_path(required=False):
+    """The consolidated orders file: CONSOLIDATED_PATH in .env. The old names C_OUTPUT_PATH and
+    ORDERS_PATH still work, with a note to rename them. None (or stop, if required) when not set."""
+    value = env_path("CONSOLIDATED_PATH")
+    if not value:
+        for old in OLD_ORDER_VARS:
+            value = env_path(old)
+            if value:
+                if not _warned:
+                    _warned.append(old)
+                    print(f"Note: {old} in .env is now called CONSOLIDATED_PATH, please rename it.")
+                break
+    if not value and required:
+        raise SystemExit("CONSOLIDATED_PATH is not set in .env. Set it to the consolidated orders file, e.g.\n"
+                         f"    CONSOLIDATED_PATH={ORDERS_DIR / 'consolidated' / 'Orders_consolidated.csv'}")
+    return Path(value) if value else None
+
+
+def pick_raw_file(folder=None):
+    """The raw export in Data/raw: the only .csv there, or the one the user picks from a numbered list.
+    Stops with a clear message when there is none."""
+    folder = Path(folder or ORDERS_DIR / "raw")
+    files = sorted((f for f in folder.glob("*") if f.is_file() and f.suffix.lower() in RAW_EXTS
+                    and not f.name.startswith(("~$", ".~lock", "."))),
+                   key=lambda f: f.stat().st_mtime, reverse=True)
+    if not files:
+        raise SystemExit(f"No raw data file found. Put the raw export (.csv) in:\n    {folder}")
+    if len(files) == 1:
+        print(f"Raw data file: {files[0].name}")
+        return files[0]
+    print(f"Multiple data files found in {folder}, please choose which one to use:")
+    for i, f in enumerate(files, 1):
+        st = f.stat()
+        print(f"  {i}. {f.name}  ({st.st_size / 1e6:,.1f} MB, modified "
+              f"{datetime.fromtimestamp(st.st_mtime):%Y-%m-%d %H:%M})")
+    while True:
+        try:
+            answer = input(f"Enter a number 1-{len(files)} (or q to quit): ").strip()
+        except EOFError:
+            raise SystemExit("No choice given. Leave one file in the raw folder, or run again and pick one.")
+        if answer.lower() in ("q", "quit"):
+            raise SystemExit("Stopped, no file chosen.")
+        if answer.isdigit() and 1 <= int(answer) <= len(files):
+            chosen = files[int(answer) - 1]
+            print(f"Raw data file: {chosen.name}")
+            return chosen
+        print("Not a number on the list, try again.")
 
 
 def volume_orders_dir():

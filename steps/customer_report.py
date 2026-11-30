@@ -8,13 +8,13 @@ One workbook, Customer_report_<stamp>.xlsx, in the planning run folder:
   Fill               average vehicle fill per depot and weekday against the target
   Detail - ...       analyst working sheets behind the front sheets
 
-Before = what actually ran: the real routes (route IDs) in the raw orders file (ORDERS_PATH),
+Before = what actually ran: the real routes (route IDs) in the orders file (CONSOLIDATED_PATH),
 Cancelled orders left out, in the same sample weeks. Vehicles = real routes; drops = orders;
 fill = each route's kg and pallets against the vehicle it needed (van, 18t or 26t); km = the
 straight-line loop through the route's delivery postcodes, as for "after".
 After = every order on the depot whose plan holds its postcode area, on the area's new day,
 packed by planning_estimate.pack. Closing depots stay in "before" as a comparator.
-If no actual routes are passed (ORDERS_PATH not set), "before" falls back to the planning
+If no actual routes are passed (CONSOLIDATED_PATH not set), "before" falls back to the planning
 orders packed the same way as "after".
 
 Fleet: on each "after" day where orders did not fit the fleet (fleet overflow, sent to the
@@ -682,7 +682,7 @@ def build(run_dir, stamp, band_of, vehicles, orders_sim, daily, orders_all, plan
     t_origin, t_dest, dest_cols = origin_split(O, n_weeks)
     before_source = ("Before = the real routes that ran (raw orders file, Cancelled orders left out)."
                      if actual else
-                     "Before = the planning orders packed onto vehicles (no raw orders file set, ORDERS_PATH).")
+                     "Before = the planning orders packed onto vehicles (no orders file set, CONSOLIDATED_PATH).")
 
     wb = Workbook()
 
