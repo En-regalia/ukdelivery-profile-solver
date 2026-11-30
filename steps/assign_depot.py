@@ -962,7 +962,7 @@ def draw_coverage_map(result, depot_xy, xlsx_path):
     from MAP_IMAGE_PATH in .env, if set (without it the areas are not clipped to the coast).
     """
     os.environ.setdefault("MAP_IMAGE_PATH", "")          # maps_common reads it at import
-    from maps_common import MAP_DPI, add_maps_sheet, load_uk_outline, plt
+    from common.maps_common import MAP_DPI, add_maps_sheet, load_uk_outline, plt
     import geopandas as gpd
     from matplotlib.patches import Patch
 

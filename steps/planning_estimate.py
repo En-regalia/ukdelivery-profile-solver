@@ -66,9 +66,9 @@ from dotenv import load_dotenv
 
 import pandas as pd
 
-from matrix_common import AREA, DAYS, map_days
+from common.matrix_common import AREA, DAYS, map_days
 from routing import DEPOT_KEY, load_grid_refs, route_legs, sum_route_km, vehicle_route
-from maps_common import MAP_DPI, load_uk_outline
+from common.maps_common import MAP_DPI, load_uk_outline
 import postcodes
 from routing import area_of
 import matplotlib.pyplot as plt
