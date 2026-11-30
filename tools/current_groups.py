@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 from sklearn.cluster import KMeans
 
-from matrix_common import MATRIX_PATH, AREA, DAYS, DEPOT, EAST, NORTH, load_matrix
+from common.matrix_common import MATRIX_PATH, AREA, DAYS, DEPOT, EAST, NORTH, load_matrix
 
 from dotenv import load_dotenv
 load_dotenv() 

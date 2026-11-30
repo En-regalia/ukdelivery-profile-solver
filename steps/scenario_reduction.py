@@ -127,7 +127,7 @@ def prepare_environment(args):
 def import_sources():
     """Import the checked scripts. Stop and report on failure; never patch them."""
     try:
-        import matrix_common
+        import common.matrix_common as matrix_common
         import planning_estimate as pe
         import routing
     except SystemExit as e:

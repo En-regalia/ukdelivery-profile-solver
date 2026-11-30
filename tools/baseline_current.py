@@ -3,7 +3,7 @@ without any optimisation. Each district keeps its existing days."""
 import numpy as np
 import pandas as pd
 
-from matrix_common import MATRIX_PATH, AREA, DAYS, DEPOT, EAST, NORTH, load_matrix
+from common.matrix_common import MATRIX_PATH, AREA, DAYS, DEPOT, EAST, NORTH, load_matrix
 
 DEPOT_NAME = "Watford"     # the depot to measure
 

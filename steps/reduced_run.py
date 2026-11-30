@@ -163,7 +163,7 @@ os.environ["CHECK_OUT"] = str(OUT_DIR / "Matrix" / f"Unassigned_areas_{ORDERS.st
 for key, folder in folders.items():
     os.environ[key] = str(folder)
 
-import matrix_common
+import common.matrix_common as matrix_common
 
 import Matrix.build_matrix
 import anneal_regional
