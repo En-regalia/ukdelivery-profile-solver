@@ -3,6 +3,7 @@
 # Local environment files
 env/
 .env
+.env (BACKUP)
 
 # ignore Excel and CSV data files
 *.xlsx
@@ -11,7 +12,7 @@ env/
 # ignore png files generated from annel data files
 *.png
 
-# Local presentation & Archive files
+# Local data/ presentation & Archive files
 presentation/
 .presentation/
 /Archive/
@@ -21,6 +22,7 @@ Matrix files/
 .Matrix files/
 ONS data/
 .ONS data/
+report_outputs/
 
 # local development test files
 test_files/

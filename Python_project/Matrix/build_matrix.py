@@ -12,7 +12,7 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 # ---- Settings -------------------------------------------------------------
 ORDERS_PATH = Path(os.environ["ORDERS_PATH"])
-DEPOT_ASSIGNED = Path(os.environ["DEPOT_ASSIGNED"])
+DEPOT_ASSIGNED = Path(os.environ["DEPOT_OUT"])
 MATRIX_OUT = Path(os.environ["MATRIX_OUT"])
 CHECK_OUT = Path(os.environ["CHECK_OUT"])
 

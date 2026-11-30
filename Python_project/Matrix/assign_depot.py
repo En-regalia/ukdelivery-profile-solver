@@ -67,7 +67,7 @@ from settings import SETTINGS, ACTIVE_DEPOTS as _ACTIVE, LOCKED_DEPOTS, CLOSING_
 
 DEPOT_PATH = Path(os.environ["DEPOT_PATH"])
 DEPOT_INFO_PATH = Path(os.environ["DEPOT_INFO_PATH"])
-DEPOT_OUT = Path(os.environ["DEPOT_ASSIGNED"])
+DEPOT_OUT = Path(os.environ["DEPOT_OUT"])
 ORDERS_PATH = Path(os.environ["ORDERS_PATH"]) if os.getenv("ORDERS_PATH") else None   # volume for the capacity limits
 RUN_STAMP = datetime.now().strftime("%m-%d_%H-%M")   # set when the script starts
 
