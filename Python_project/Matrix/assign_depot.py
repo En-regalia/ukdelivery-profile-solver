@@ -18,6 +18,10 @@ Three methods (settings.toml [assignment] method):
      These areas stay with it even over its capacity, flagged, so nothing goes back to a far depot.
   4. Anything still left (no depot can reach it) goes to its nearest depot, flagged "may need
      pallet network".
+  FILL_ORDER = "others_first" swaps steps 1 and 2: Warrington and Doncaster fill first, each taking the
+  reachable areas nearest to it, up to their MAX_FLEET capacity and their growth limits over today's kg:
+  up to GROWTH_SOFT (25%) normally, then up to GROWTH_HARD (30%) only with areas the depot is nearer to
+  than Watford (flagged). Watford then takes the rest it can reach.
   MAX_FLEET capacity: [assignment.max_fleet] vehicles by type x the [vehicles] kg and pallets x the
   [report] fill_target (90%). A depot without a max_fleet entry uses its [fleet] and capacity basis.
   The output lists vehicles needed per depot against today's [fleet] and the max fleet.
@@ -108,6 +112,13 @@ PALLET_COL = S.get("pallet_col", "").strip()  # pallets column in the orders fil
 PREFERRED_DEPOT = S.get("preferred_depot", "Watford")         # takes every area it can reasonably reach first
 COVER_DEPOT = S.get("cover_depot", "Bristol Outbase")         # only keeps or takes what no other depot can reach
 REACH_RATIO = S.get("reach_ratio", 2.0)                       # at most this many times the nearest depot's km
+FILL_ORDER = S.get("fill_order", "preferred_first")           # "others_first": Warrington/Doncaster fill before Watford
+if FILL_ORDER not in ("preferred_first", "others_first"):
+    raise SystemExit(f'[assignment] fill_order must be "preferred_first" or "others_first", not "{FILL_ORDER}"')
+GROWTH_SOFT = S.get("growth_soft_pct", 25) / 100              # others_first: normal growth limit over today's kg
+GROWTH_HARD = S.get("growth_hard_pct", 30) / 100              # others_first: never past this
+if GROWTH_HARD < GROWTH_SOFT:
+    raise SystemExit("[assignment] growth_hard_pct must be at least growth_soft_pct")
 PAST_COVER_KM = S.get("past_cover_km", 35.0)                  # "driving past Bristol" detour limit, km
 COVER_ALWAYS = [str(a).strip().upper() for a in S.get("cover_always", [])]  # areas or letters always Bristol
 MAX_FLEET = {d: dict(v) for d, v in S.get("max_fleet", {}).items()}   # depot -> {type: vehicles}, the ceiling
@@ -585,27 +596,60 @@ def preference_stage(helper, depot_xy, volume, check_pallets=True):
 
     placed = lambda i: t.at[i, DEPOT] != ""
 
-    # 1. Preferred depot takes every area it can reach, nearest to it first, up to its capacity.
-    for i in sorted(np.where(reach[:, P])[0], key=lambda i: (dist[i, P], areas[i])):
-        if fits(i, P):
-            place(i, P, f"1 {PREFERRED_DEPOT} first"
-                        + (f" (nearer: {names[near[i]]})" if near[i] not in (P, C) else ""))
-        else:
-            full.add(PREFERRED_DEPOT)
+    # Growth limits for the other depots (others_first): kg per day today (current areas) x (1 + limit).
+    cur_kg = pd.Series(kg_a).groupby(t["Current depot"].to_numpy()).sum().to_dict()
+    soft_kg = {names[k]: cur_kg.get(names[k], 0.0) * (1 + GROWTH_SOFT) for k in others}
+    hard_kg = {names[k]: cur_kg.get(names[k], 0.0) * (1 + GROWTH_HARD) for k in others}
+    over_soft = set()
 
-    # 2. The other depots take what is left: nearest reachable depot first, nearest areas first.
-    #    An area over a full depot comes up again later in the list for its next reachable depot.
-    pairs = sorted(((dist[i, k], areas[i], i, k) for i in rows_i for k in others
-                    if reach[i, k] and not placed(i)))
-    for _, _, i, k in pairs:
-        if placed(i):
-            continue
-        if fits(i, k):
-            nearer_full = [names[j] for j in others if reach[i, j] and dist[i, j] < dist[i, k]]
-            place(i, k, "2 nearest depot that can reach it", reason=R_CAPACITY if nearer_full else "",
-                  flag=f"{', '.join(nearer_full)} full: moved to {names[k]}" if nearer_full else "")
-        else:
-            full.add(names[k])
+    def preferred_fill(n):
+        """Preferred depot takes every unplaced area it can reach, nearest to it first, up to its capacity."""
+        for i in sorted((i for i in np.where(reach[:, P])[0] if not placed(i)), key=lambda i: (dist[i, P], areas[i])):
+            if fits(i, P):
+                place(i, P, f"{n} {PREFERRED_DEPOT} " + ("first" if n == 1 else "takes the rest")
+                            + (f" (nearer: {names[near[i]]})" if near[i] not in (P, C) else ""))
+            else:
+                full.add(PREFERRED_DEPOT)
+
+    def others_fill(n, limited):
+        """The other depots take unplaced areas: nearest reachable depot first, nearest areas first, up to
+        their capacity. An area over a full depot comes up again later for its next reachable depot.
+        limited (others_first): also up to GROWTH_SOFT over today's kg; past that, up to GROWTH_HARD, only
+        areas for which the depot is nearer than the preferred depot (flagged)."""
+        pairs = sorted(((dist[i, k], areas[i], i, k) for i in rows_i for k in others
+                        if reach[i, k] and not placed(i)))
+        label = (f"{n} nearest depot that can reach it" if not limited
+                 else f"{n} {' / '.join(names[k] for k in others)} first (nearest to each)")
+        for _, _, i, k in pairs:
+            if placed(i):
+                continue
+            d = names[k]
+            flag = ""
+            if limited:
+                after = load[d][0] + kg_a[i]
+                if after > hard_kg[d] + 1e-9 or (after > soft_kg[d] + 1e-9 and dist[i, k] >= dist[i, P]):
+                    full.add(d)
+                    continue
+                if after > soft_kg[d] + 1e-9:
+                    over_soft.add(d)
+                    flag = f"{d} past its {GROWTH_SOFT:.0%} soft growth limit (nearer than {PREFERRED_DEPOT})"
+            if fits(i, k):
+                nearer_full = [names[j] for j in others if reach[i, j] and dist[i, j] < dist[i, k]]
+                place(i, k, label, reason=R_CAPACITY if nearer_full else "",
+                      flag="; ".join(x for x in (f"{', '.join(nearer_full)} {'full or at growth limit' if limited else 'full'}: "
+                                           f"moved to {d}" if nearer_full else "", flag) if x))
+            else:
+                full.add(d)
+
+    if FILL_ORDER == "others_first":
+        # 1. Warrington and Doncaster fill first, each taking the areas nearest to it, up to their max_fleet
+        #    and their growth limits. 2. Watford takes what is left that it can reach, nearest to it first.
+        others_fill(1, limited=True)
+        preferred_fill(2)
+    else:
+        # 1. Preferred depot takes every area it can reach first. 2. The other depots take what is left.
+        preferred_fill(1)
+        others_fill(2, limited=False)
 
     # 3. Cover depot keeps or takes what no other depot can reach, or what those depots are too full
     #    for. It keeps them even over its capacity (flagged), so nothing is pushed back to a far depot.
@@ -650,6 +694,9 @@ def preference_stage(helper, depot_xy, volume, check_pallets=True):
         "Pallets per day": round(load[d][1], 1) if check_pallets else None,
         "Pallet cap": cap[d][2] if check_pallets else None,
         "Full or over": "Yes" if d in full else "",
+        "kg growth vs today": (round(load[d][0] / cur_kg[d] - 1, 3) if cur_kg.get(d) else None),
+        "Growth limit": (f"soft {GROWTH_SOFT:.0%} / hard {GROWTH_HARD:.0%}" + (", past soft" if d in over_soft else "")
+                         if FILL_ORDER == "others_first" and names.index(d) in others else ""),
         f"HGVs needed at {FILL_TARGET:.0%} fill (kg per day / {veh_kg:,.0f})": round(load[d][0] / veh_kg, 1),
         "Vehicles today ([fleet])": sum(fleet.get(d, {}).values()),
         "Vehicles max ([assignment.max_fleet])": sum(MAX_FLEET[d].values()) if d in MAX_FLEET else None,
@@ -788,6 +835,8 @@ def settings_rows(depot_xy, check_pallets):
     ] + ([
         {"Setting": "Preferred depot", "Value": PREFERRED_DEPOT},
         {"Setting": "Cover depot", "Value": COVER_DEPOT},
+        {"Setting": "Fill order", "Value": FILL_ORDER},
+        {"Setting": "Growth limits (others_first)", "Value": f"soft {GROWTH_SOFT:.0%}, hard {GROWTH_HARD:.0%} over today's kg"},
         {"Setting": "Reach ratio", "Value": f"{REACH_RATIO} (nearest depot other than {COVER_DEPOT})"},
         {"Setting": f"Driving past {COVER_DEPOT} (past_cover_km)", "Value": PAST_COVER_KM},
         {"Setting": f"Always {COVER_DEPOT} (cover_always)", "Value": ", ".join(COVER_ALWAYS) or "none"},
