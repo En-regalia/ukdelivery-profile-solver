@@ -8,7 +8,7 @@
 #   python reduced_run.py "C:/.../Python_project/Data/volume_reduction/10Blanket_11-27_10-00.csv"
 # or with no argument, and paste the path when asked.
 #
-# The reduced file stands in for both ORDERS_PATH (build_matrix) and C_OUTPUT_PATH (sweep and
+# The reduced file stands in for CONSOLIDATED_PATH (build_matrix, sweep and
 # planning estimate) for this run only; .env is not changed. Everything this run writes goes
 # into one dated folder, so the full-volume matrix and runs are left alone:
 #   R_OUTPUT_DIR/Run_<MM-DD_HH-MM>/
@@ -17,6 +17,8 @@
 #       Anneal/            the anneal workbooks and maps, straight in the folder (no Run_ subfolder)
 #       Sweep/
 #       Plan/
+#       Reduction_comparison_<stamp>.xlsx   against a full-volume run (--baseline, default the newest
+#                          planning workbook under RUN_OUTPUT_DIR, else P_OUTPUT_DIR)
 # Use --out to put that folder somewhere else.
 import argparse
 import os
@@ -40,6 +42,9 @@ def parse_args():
                         "Asked for if left out.")
     p.add_argument("--out", help="folder for this run's outputs "
                                  "(default: R_OUTPUT_DIR/Run_<MM-DD_HH-MM>)")
+    p.add_argument("--baseline", help="full-volume run to compare against: its run folder or its "
+                                      "Example_weeks_*.xlsx (default: the newest under RUN_OUTPUT_DIR, "
+                                      "else P_OUTPUT_DIR)")
     return p.parse_args()
 
 
@@ -147,17 +152,26 @@ folders = {
 for folder in [*folders.values(), OUT_DIR / "Matrix"]:
     folder.mkdir(parents=True, exist_ok=True)
 
-from common.run_info import write_run_info, reduction_method
+# Baseline for the reduction comparison, found now: P_OUTPUT_DIR is pointed at this run below.
+import reduction_compare
+if args.baseline:
+    BASELINE = reduction_compare.find_plan_workbook(args.baseline)
+    if not BASELINE:
+        raise SystemExit(f"No Example_weeks_*.xlsx found at --baseline {args.baseline}")
+else:
+    BASELINE = reduction_compare.default_baseline()
+
+from run_info import write_run_info, reduction_method
 write_run_info(OUT_DIR, "reduced_run.py", [
     ("Source data", ORDERS), ("Method", reduction_method(ORDERS) or "not from the file name"),
     ("Depot file", f"{DEPOT_ASSIGNED} (reused, not reassigned)"),
-    ("Steps", "build matrix, anneal, sweep, planning estimate"), ("Output", OUT_DIR)])
+    ("Baseline", BASELINE or "none found (comparison shows reduced figures only)"),
+    ("Steps", "build matrix, anneal, sweep, planning estimate, reduction comparison"), ("Output", OUT_DIR)])
 
 # The scripts read these at import, so they are set before the imports below.
 # os.environ wins over .env: the scripts' own load_dotenv() calls do not override it.
 os.environ["RUN_SUBFOLDER"] = "0"                        # files straight into Anneal/Sweep/Plan (short paths)
-os.environ["ORDERS_PATH"] = str(ORDERS)                  # build_matrix
-os.environ["C_OUTPUT_PATH"] = str(ORDERS)                # sweep and planning estimate (orders prompt default)
+os.environ["CONSOLIDATED_PATH"] = str(ORDERS)            # build_matrix, sweep and planning estimate (orders prompt default)
 os.environ["MATRIX_OUT"] = str(OUT_DIR / "Matrix" / f"Matrix_{ORDERS.stem}.csv")
 os.environ["CHECK_OUT"] = str(OUT_DIR / "Matrix" / f"Unassigned_areas_{ORDERS.stem}.csv")
 for key, folder in folders.items():
@@ -165,10 +179,10 @@ for key, folder in folders.items():
 
 import common.matrix_common as matrix_common
 
-import steps.build_matrix
-import steps.anneal_regional as anneal_regional
+import Matrix.build_matrix
+import anneal_regional
 import sweep_plan
-import steps.planning_estimate as planning_estimate
+import planning_estimate
 
 anneal_regional.AUTO_OPEN = False  # unattended: skip os.startfile
 
@@ -213,7 +227,7 @@ def sweep_newest_anneal():
         planning_estimate.choose_plan_source = saved_choose
 
 
-step("1. Build matrix (reduced orders)", steps.build_matrix.main)
+step("1. Build matrix (reduced orders)", Matrix.build_matrix.main)
 
 if not matrix_common.MATRIX_PATH.exists():
     raise SystemExit(f"Matrix not found: {matrix_common.MATRIX_PATH}")
@@ -222,4 +236,17 @@ print(f"\nUsing matrix for all steps: {matrix_common.MATRIX_PATH}")
 step("2. Anneal", anneal_regional.main)
 step("3. Sweep", sweep_newest_anneal)
 step("4. Planning estimate", planning_estimate.main)
+
+
+def compare_with_baseline():
+    reduced = reduction_compare.find_plan_workbook(OUT_DIR / "Plan")
+    if not reduced:
+        print("No planning workbook in this run, so no comparison")
+        return
+    out = reduction_compare.compare(reduced, BASELINE, OUT_DIR)
+    print(f"Baseline: {BASELINE or 'none found (reduced figures only; use --baseline)'}")
+    print(f"Saved {out}")
+
+
+step("5. Reduction comparison", compare_with_baseline)
 print(f"\nDone. Outputs in: {OUT_DIR}")

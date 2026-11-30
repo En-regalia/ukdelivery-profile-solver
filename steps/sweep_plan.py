@@ -30,9 +30,9 @@ from dotenv import load_dotenv
 import numpy as np
 import pandas as pd
 
-import steps.planning_estimate as PE
+import planning_estimate as PE
 from common.matrix_common import AREA, DAYS, DEPOT, EAST, NORTH, map_days
-from common.routing import grid_distance_km, load_grid_refs
+from routing import grid_distance_km, load_grid_refs
 from common.maps_common import add_maps_sheet, load_uk_outline, plot_depot_maps
 
 # ---- dir paths and environment variables ----------------------------------------------------------

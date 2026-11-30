@@ -5,6 +5,10 @@ env/
 .env
 .env (BACKUP)
 
+# Virtual environment files
+venv/
+.venv/
+
 # ignore Excel and CSV data files
 *.xlsx
 *.csv
@@ -12,25 +16,11 @@ env/
 # ignore png files generated from annel data files
 *.png
 
-# Local data/ presentation & Archive files
-presentation/
-.presentation/
+# Local Archive files
+
 /Archive/
-Excel files/
-.Excel files/
-Matrix files/
-.Matrix files/
-ONS data/
-.ONS data/
+
 report_outputs/
-
-# local development test files
-test_files/
-.test_files/
-
-# Raw data files
-data/
-.data/
 
 #ONS data file guides
 *.pdf
@@ -40,9 +30,7 @@ data/
 __pycache__/
 *.pyc
 
-# Virtual environment files
-venv/
-.venv/
+
 
 # Actual settings file not to be shared
 settings.toml

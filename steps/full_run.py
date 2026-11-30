@@ -21,18 +21,18 @@ if OUT_DIR:
 import common.matrix_common as matrix_common
 from common.matrix_common import ask_skip, select_matrix_path
 
-import assign_depot
-import build_matrix
-import steps.anneal_regional as anneal_regional
+import Matrix.assign_depot
+import Matrix.build_matrix
+import anneal_regional
 import sweep_plan
 import planning_estimate
 
 anneal_regional.AUTO_OPEN = False  # unattended: skip os.startfile
 
 if OUT_DIR:
-    from common.run_info import write_run_info
+    from run_info import write_run_info
     write_run_info(OUT_DIR, "full_run.py", [
-        ("Source data", os.getenv("ORDERS_PATH")), ("Planning data", os.getenv("C_OUTPUT_PATH")),
+        ("Orders data", os.getenv("CONSOLIDATED_PATH") or os.getenv("C_OUTPUT_PATH") or os.getenv("ORDERS_PATH")),
         ("Depot file", os.getenv("DEPOT_ASSIGNED")), ("Output", OUT_DIR)])
     print(f"Saving this run to: {OUT_DIR}")
 
@@ -79,9 +79,9 @@ def sweep_newest_anneal():
 if ask_skip(5):
     print("Depot assignment/Anneal Skipped.")
 else:
-    step("1. Depot assignment", assign_depot.main)
+    step("1. Depot assignment", Matrix.assign_depot.main)
 
-step("2. Build matrix", build_matrix.main)
+step("2. Build matrix", Matrix.build_matrix.main)
 
 if not matrix_common.MATRIX_PATH.exists():
     raise SystemExit(f"Matrix not found: {matrix_common.MATRIX_PATH}")
