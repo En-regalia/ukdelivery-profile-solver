@@ -257,12 +257,19 @@ def main():
     plans_after = {}
     after_kg = {}
     for depot, (new, pallet_areas) in plans.items():
-        o = orders[(orders["depot"] == depot) & orders["wk"].isin(weeks) & orders["day"].isin(DAYS)]
+        # Orders by the plan's areas, not by the team that delivered them today (orders["depot"]):
+        # areas moved in from another depot (e.g. ex-Solihull or ex-Bristol into Watford) carry
+        # their old team code, and filtering on it left their volume out of the sweep and its maps.
+        mine = orders["area"].isin(set(new))
+        o = orders[mine & orders["wk"].isin(weeks) & orders["day"].isin(DAYS)]
         D = build_depot(depot, new, o, weeks, coords, depot_xy[depot])
         pat, start, best = sweep_depot(D)
         new_after = {a: list(D["allowed"][pat[i]]) for i, a in enumerate(D["areas"])}
         plans_after[depot] = (new_after, pallet_areas)
-        o_all = orders[(orders["depot"] == depot) & orders["day"].isin(DAYS)]
+        o_all = orders[mine & orders["day"].isin(DAYS)]
+        moved_in = o_all.loc[o_all["depot"] != depot, "kg"].sum()
+        print(f"{depot}: {o_all['kg'].sum():,.0f} weekday kg in its plan areas, "
+              f"{moved_in:,.0f} of it from areas another depot delivers today")
         after_kg[depot] = (D["areas"], day_kg(o_all, D["areas"], pat, D))
         moved = int(np.sum(pat != D["pat"]))
         print(f"{depot}: {moved} districts moved, objective {start:,.0f} -> {best:,.0f}")
