@@ -18,7 +18,7 @@ import os
 import numpy as np
 import pandas as pd
 
-from common.matrix_common import AREA, DEPOT, EAST, NORTH, load_matrix, select_matrix_path
+from matrix_common import AREA, DEPOT, EAST, NORTH, load_matrix, select_matrix_path
 
 WEIGHT = "Weight"             # column load_matrix adds: sum of the day kg
 

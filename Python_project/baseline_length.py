@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 from dotenv import load_dotenv
 
-from common.matrix_common import AREA, EAST, NORTH, load_matrix, select_matrix_path
+from matrix_common import AREA, EAST, NORTH, load_matrix, select_matrix_path
 
 # ---- Settings -------------------------------------------------------------
 PCT = 95                   # percentile reported as the route cap
