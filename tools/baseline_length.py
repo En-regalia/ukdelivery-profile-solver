@@ -13,6 +13,8 @@ import numpy as np
 import pandas as pd
 from dotenv import load_dotenv
 
+import sys, pathlib  # noqa: E401
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))   # project root: common/, steps/, settings.py
 from common.matrix_common import AREA, EAST, NORTH, load_matrix, select_matrix_path
 
 # ---- Settings -------------------------------------------------------------

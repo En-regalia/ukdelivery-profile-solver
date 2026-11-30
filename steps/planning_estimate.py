@@ -66,11 +66,13 @@ from dotenv import load_dotenv
 
 import pandas as pd
 
+import sys, pathlib  # noqa: E401
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))   # project root: common/, steps/, settings.py
 from common.matrix_common import AREA, DAYS, map_days
-from routing import DEPOT_KEY, load_grid_refs, route_legs, sum_route_km, vehicle_route
+from common.routing import DEPOT_KEY, load_grid_refs, route_legs, sum_route_km, vehicle_route
 from common.maps_common import MAP_DPI, load_uk_outline
-import postcodes
-from routing import area_of
+from common import postcodes
+from common.routing import area_of
 import matplotlib.pyplot as plt
 
 # ---- dir paths and environment variables -------------------------------------------------------------
@@ -112,7 +114,7 @@ DAY_MAP_COLOURS = ["#1f5fa8", "#e07b00", "#2a9d3c", "#c0392b", "#8e5a9b", "#8c56
 DAY_MAPS = SETTINGS["planning"]["day_maps"]   # one map per depot, day and week of that depot's example routes: all planned routes
 EXAMPLE_MIN_DROPS = SETTINGS["planning"]["example_min_drops"]   # example maps only use routes with at least this many drops
 
-from run_info import consolidated_path
+from common.run_info import consolidated_path
 _cp = consolidated_path()
 CONSOLIDATED_PATH = str(_cp) if _cp else None   # consolidated orders CSV (.env): default for the orders prompt
 PROMPT_SECONDS = SETTINGS["planning"]["prompt_seconds"]   # the consolidated file is used if nothing is typed within this time
@@ -1509,7 +1511,7 @@ def main():
     print(f"Saved {out}")
 
     if SETTINGS["planning"]["customer_report"]:
-        import customer_report
+        from steps import customer_report
         weeks = set(band_of)
         rep = customer_report.build(run_dir, RUN_STAMP, band_of, all_vehicles, pd.concat(all_orders),
                                     tables["Daily"], orders, plan_source,

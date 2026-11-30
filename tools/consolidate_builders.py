@@ -7,12 +7,12 @@ from pathlib import Path
 import pandas as pd
 from dotenv import load_dotenv
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # run_info.py sits one folder up
-from run_info import pick_raw_file, consolidated_path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # project root: common/, steps/, settings.py
+from common.run_info import pick_raw_file, consolidated_path
 
 # ---- Settings -------------------------------------------------------------
 load_dotenv()
-# The raw export is read from Python_project/Data/raw (no RAW_PATH in .env any more): see main()
+# The raw export is read from data/raw in the project root (no RAW_PATH in .env any more): see main()
 KEYWORD_PATH = Path(os.environ["KEYWORD_PATH"])
 OUTPUT_PATH = consolidated_path(required=True)   # CONSOLIDATED_PATH in .env
 SUMMARY_PATH = Path(os.environ["C_SUMMARY_PATH"])

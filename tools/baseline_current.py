@@ -3,6 +3,8 @@ without any optimisation. Each district keeps its existing days."""
 import numpy as np
 import pandas as pd
 
+import sys, pathlib  # noqa: E401
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))   # project root: common/, steps/, settings.py
 from common.matrix_common import MATRIX_PATH, AREA, DAYS, DEPOT, EAST, NORTH, load_matrix
 
 DEPOT_NAME = "Watford"     # the depot to measure

@@ -18,7 +18,7 @@ matplotlib.use("Agg")                  # Stop pop ups when running in a terminal
 import matplotlib.pyplot as plt
 import geopandas as gpd
 
-from matrix_common import AREA, DAYS, DEPOT, EAST, NORTH
+from common.matrix_common import AREA, DAYS, DEPOT, EAST, NORTH
 
 # ---- Settings -------------------------------------------------------------
 MAP_DPI = 150

@@ -1,9 +1,9 @@
 """Folder layout for order data, and the run_info.txt written into every dated run folder.
 
-Order data (inputs) lives under Python_project/Data/:
-    Data/raw/               the raw export (found by pick_raw_file(), no .env setting)
-    Data/consolidated/      consolidate_builders.py output, read by the other scripts (CONSOLIDATED_PATH)
-    Data/volume_reduction/  scenario_reduction.py reduced order files, e.g. 20Rand_11-30_14-05.csv
+Order data (inputs) lives under data/ in the project root:
+    data/raw/               the raw export (found by pick_raw_file(), no .env setting)
+    data/consolidated/      consolidate_builders.py output, read by the other scripts (CONSOLIDATED_PATH)
+    data/volume_reduction/  scenario_reduction.py reduced order files, e.g. 20Rand_11-30_14-05.csv
                               (V_ORDERS_DIR); the rows taken out go to its removed/ subfolder
 Outputs go to a dated run folder, Run_<MM-DD_HH-MM>, holding run_info.txt and the step subfolders.
 """
@@ -13,8 +13,8 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
-PROJECT_DIR = Path(__file__).resolve().parent
-ORDERS_DIR = PROJECT_DIR / "Data"
+PROJECT_DIR = Path(__file__).resolve().parents[1]       # project root (this file is in common/)
+ORDERS_DIR = PROJECT_DIR / "data"
 MODE_NAMES = {"Blanket": "Blanket", "Rand": "Random orders", "Furth": "Area, furthest first",
               "Near": "Area, nearest first"}
 
@@ -47,7 +47,7 @@ def consolidated_path(required=False):
 
 
 def pick_raw_file(folder=None):
-    """The raw export in Data/raw: the only .csv there, or the one the user picks from a numbered list.
+    """The raw export in data/raw: the only .csv there, or the one the user picks from a numbered list.
     Stops with a clear message when there is none."""
     folder = Path(folder or ORDERS_DIR / "raw")
     files = sorted((f for f in folder.glob("*") if f.is_file() and f.suffix.lower() in RAW_EXTS
@@ -78,7 +78,7 @@ def pick_raw_file(folder=None):
 
 
 def volume_orders_dir():
-    """Folder for the reduced order files: V_ORDERS_DIR, else Data/volume_reduction."""
+    """Folder for the reduced order files: V_ORDERS_DIR, else data/volume_reduction."""
     return Path(env_path("V_ORDERS_DIR") or ORDERS_DIR / "volume_reduction")
 
 
