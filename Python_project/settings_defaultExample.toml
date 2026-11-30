@@ -145,6 +145,15 @@ method = "preference"
 #           over its capacity, flagged "over capacity", so nothing is pushed back to a far depot.
 #        4. Anything still left goes to its nearest depot, flagged "may need pallet network".
 preferred_depot = "Watford"
+# fill_order = "preferred_first": Watford takes every area it can reach first, the others get what is left.
+# fill_order = "others_first": Warrington and Doncaster fill first, each taking the areas nearest to it that it
+#              can reach, up to their max_fleet and the growth limits below; Watford then takes the rest.
+fill_order = "others_first"
+# others_first only: how much Warrington and Doncaster may grow, in % of today's kg (their current areas).
+# Up to growth_soft_pct they take any area they can reach, nearest first. Between soft and hard they only take
+# areas they are nearer to than Watford (flagged). They never go past growth_hard_pct.
+growth_soft_pct = 25
+growth_hard_pct = 30
 cover_depot = "Bristol Outbase"
 reach_ratio = 2.0
 # "Driving past Bristol": an area stays with Bristol when going depot -> Bristol -> area is at most this
