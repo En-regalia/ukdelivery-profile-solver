@@ -680,11 +680,14 @@ def settings_rows(d=None, prefix=""):
 
 # ---- Monthly view --------------------------------------------------------------------------------
 VEH_ROWS = ["Total routes", "Deliveries", "Total KG delivered", "Total KM"]
-PN_ROWS = ["Pallet network deliveries", "Pallet network pallets", "Pallet network KG"]
+PN_ROWS = ["Pallet network deliveries", "Pallet network pallets", "Pallet network KG",
+           "  pallets: area in no plan", "  pallets: over the fleet", "  pallets: over route cap or too big"]
+INFO_ROWS = ["Sample days in the month"]     # not scaled: how many planned days the month rests on
 COST_ROWS = ["Operating cost", "Operating cost per load", "Operating cost per delivery", "Operating cost per KG",
              "Pallet network cost", "Pallet network cost per KG", "Total cost (vehicles + pallet network)",
              "Total cost per KG (all KG)"]
-MONTH_ROWS = VEH_ROWS + PN_ROWS + COST_ROWS
+QTY_ROWS = INFO_ROWS + VEH_ROWS + PN_ROWS
+MONTH_ROWS = QTY_ROWS + COST_ROWS
 
 
 def month_budget(year, month):
@@ -744,9 +747,11 @@ def monthly_view(V, D, O, weeks, actual, pn_before, depot=None):
         pm = po[po["Month"] == m]
         for plan in raw:
             x = v[(v["Plan"] == plan) & (v["Month"] == m)]
+            why = (np.nan, np.nan, np.nan)    # pallets by reason, after only
             if plan == "After":
+                why = (pm["pal"].sum(), dm["Over fleet after pallets"].sum(), dm["Over route cap after pallets"].sum())
                 pn = (len(pm) + dm["Over fleet after orders"].sum() + dm["Over route cap after orders"].sum(),
-                      pm["pal"].sum() + dm["Over fleet after pallets"].sum() + dm["Over route cap after pallets"].sum(),
+                      sum(why),
                       pm["kg"].sum() + dm["Over fleet after KG"].sum() + dm["Over route cap after KG"].sum())
             elif actual and not known_before:
                 pn = (np.nan, np.nan, np.nan)   # no vehicle column: what went by pallet network is unknown
@@ -758,8 +763,11 @@ def monthly_view(V, D, O, weeks, actual, pn_before, depot=None):
                       dm["Over fleet before KG"].sum() + dm["Over route cap before KG"].sum())
             q = {"Total routes": len(x), "Deliveries": x["Drops"].sum(), "Total KG delivered": x["KG"].sum(),
                  "Total KM": x["Route km"].sum(), "Pallet network deliveries": pn[0],
-                 "Pallet network pallets": pn[1], "Pallet network KG": pn[2]}
+                 "Pallet network pallets": pn[1], "Pallet network KG": pn[2],
+                 "  pallets: area in no plan": why[0], "  pallets: over the fleet": why[1],
+                 "  pallets: over route cap or too big": why[2]}
             raw[plan][m] = {k: val * scale for k, val in q.items()}
+            raw[plan][m]["Sample days in the month"] = sample_days[m]
         budget = month_budget(year, m)
         allb = vall[(vall["Plan"] == "Before") & (vall["Month"] == m)]
         routes_all, km_all = len(allb) * scale, allb["Route km"].sum() * scale
@@ -788,12 +796,12 @@ def monthly_view(V, D, O, weeks, actual, pn_before, depot=None):
         cols = {}
         for m in range(1, 13):
             q = data.get(m)
-            cols[calendar.month_abbr[m]] = ([q[k] for k in VEH_ROWS + PN_ROWS] + list(costs(q).values())
+            cols[calendar.month_abbr[m]] = ([q[k] for k in QTY_ROWS] + list(costs(q).values())
                                             if q else [np.nan] * len(MONTH_ROWS))
-        tot = {k: (sum(data[m][k] for m in months) if months else np.nan) for k in VEH_ROWS + PN_ROWS}
+        tot = {k: (sum(data[m][k] for m in months) if months else np.nan) for k in QTY_ROWS}
         if months and all("Operating cost" in data[m] for m in months):
             tot["Operating cost"] = sum(data[m]["Operating cost"] for m in months)
-        cols["Total"] = [tot[k] for k in VEH_ROWS + PN_ROWS] + list(costs(tot).values())
+        cols["Total"] = [tot[k] for k in QTY_ROWS] + list(costs(tot).values())
         tables[plan] = pd.DataFrame(cols, index=MONTH_ROWS).astype(float)
     tables["Change"] = tables["After"] - tables["Before"]
     total_name = "Total PA" if len(months) == 12 else f"Total ({len(months)} months)"
@@ -813,7 +821,10 @@ def monthly_view(V, D, O, weeks, actual, pn_before, depot=None):
              "Routes = vehicles out (one vehicle on one day). Deliveries = orders on vehicles. KG delivered = kg on "
              "vehicles. KM = straight-line route km, as on the summary.",
              "Pallet network after = orders whose postcode area is in no depot's plan, plus orders that did not fit "
-             "the fleet or were over the route cap.",
+             "the fleet or were over the route cap (or too big for a 26t); the 'pallets:' rows split it by reason. "
+             "A month resting on few sample days is scaled up more, so one busy day or one very large order moves it "
+             "a lot: check 'Sample days in the month', and the Overflow sheet of the Example_weeks workbook for "
+             "the orders behind it.",
              (f"Operating cost: before = the month's delivery budget ([cost] in settings.toml); after = that budget x "
               f"({vs:.0%} x routes ratio + {1 - vs:.0%} x km ratio). Cost per load = operating cost / routes."
               if has_cost else "No delivery budget in settings.toml [cost], so the operating cost rows are empty."),
@@ -958,7 +969,7 @@ def build(run_dir, stamp, band_of, vehicles, orders_sim, daily, orders_all, plan
     s.title("Month by month: before and after")
     (mv_b, mv_a, mv_c), mv_notes = monthly_view(V, D, O, weeks, actual, pn_before)
     cur = C.get("currency", "£")
-    fmts = {k: "#,##0" for k in VEH_ROWS + PN_ROWS}
+    fmts = {k: "#,##0" for k in QTY_ROWS}
     fmts.update({k: f'"{cur}"#,##0' for k in COST_ROWS})
     fmts.update({k: f'"{cur}"0.000' for k in COST_ROWS if k.endswith("per KG") or k.endswith("(all KG)")})
     s.table(mv_b, heading="Before", row_formats=fmts)
