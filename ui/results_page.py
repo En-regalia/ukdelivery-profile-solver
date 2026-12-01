@@ -30,8 +30,9 @@ st.title("Delivery plan: before and after")
 st.caption(f"{row['Type']} {row['Run']}" + (f", {row['Data']}" if row["Data"] else "")
            + (f", run {info['Run']}" if info.get("Run") else ""))
 
-tab_sum, tab_day, tab_cov, tab_run, tab_ex, tab_detail, tab_export = st.tabs(
-    ["Summary", "Day maps", "Postcode areas by depot", "Day pattern maps", "Example routes", "Detail", "Export"])
+tab_sum, tab_day, tab_cov, tab_days, tab_run, tab_ex, tab_detail, tab_export = st.tabs(
+    ["Summary", "Day maps", "Postcode areas by depot", "Delivery days", "Day pattern maps", "Example routes",
+     "Detail", "Export"])
 
 
 # ---- Summary: the customer report's front sheets ------------------------------------------------
@@ -196,6 +197,67 @@ with tab_cov:
                                     "kg per day", "Rule", "Flag"] if c in moved.columns]
                 st.dataframe(moved[cols], hide_index=True, use_container_width=True)
             st.caption(f"From {book.name}")
+
+
+# ---- Delivery days: postcode-area groups and their days, per depot (anneal or sweep plan) -------
+def plan_books(stage):
+    """depot -> newest plan workbook of that stage (Sweep files are Anneal_<depot>_Regional_Sweep_*)."""
+    out = {}
+    files = sorted((f for f in folder.rglob("Anneal_*_Regional_*.xlsx") if not f.name.startswith("~$")
+                    and (stage == "Sweep") == ("_Regional_Sweep_" in f.name)), key=lambda f: f.stat().st_mtime)
+    for f in files:                                    # oldest first, so the newest per depot wins
+        depot = f.name.split("_Regional")[0].replace("Anneal_", "", 1).replace("_", " ")
+        out[depot] = f
+    return out
+
+
+def tick_days(text):
+    days = {d.strip() for d in str(text).split(",")}
+    return {d: "●" if d in days else "" for d in lib.DAYS}
+
+
+with tab_days:
+    books = {stage: plan_books(stage) for stage in ("Sweep", "Anneal")}
+    books = {k: v for k, v in books.items() if v}
+    if not books:
+        st.info("No anneal or sweep plan workbooks in this run folder.")
+    else:
+        c1, c2 = st.columns([1, 2])
+        stage = c1.segmented_control("Plan", list(books), default=list(books)[0], key="dd_stage",
+                                     help="Sweep is the plan the planning estimate used by default; it starts "
+                                          "from the anneal and moves single districts to even out the days.")
+        stage = stage or list(books)[0]
+        depots = list(books[stage])
+        depot = c2.selectbox("Depot", depots, key="dd_depot")
+        book = books[stage][depot]
+        sh = lib.read_sheets(str(book), lib.mtime(book))
+        g = sh.get("Groups")
+        dist = sh.get("Districts")
+        st.markdown(f"**{depot}: postcode-area groups and their delivery days ({stage.lower()} plan)**")
+        if dist is not None and g is not None:
+            # the sweep moves single districts, so a group's days are read from its districts
+            per = dist.groupby("Group")["New days"].agg(lambda s: sorted(set(map(str, s))))
+            rows = []
+            for r in g.to_dict("records"):
+                pats = per.get(r["Group"], [str(r["Pattern"])])
+                main = str(r["Pattern"]) if str(r["Pattern"]) in pats else pats[0]
+                rows.append({"Group": r["Group"], "Postcode areas": r["Letters"], "Days": main,
+                             **tick_days(main), "Districts": r["Districts"], "Weight kg": f"{r['Weight kg']:,.0f}",
+                             "Note": "" if len(pats) == 1 else
+                             f"some districts on other days: {'; '.join(p for p in pats if p != main)}"})
+            st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+            moved = sh.get("Sweep changes")
+            if stage == "Sweep" and moved is not None and not moved.empty:
+                st.caption(f"The sweep moved {len(moved)} district(s) from the anneal days; they are listed below.")
+                st.dataframe(moved, hide_index=True, use_container_width=True)
+            with st.expander(f"Every postcode district ({len(dist)})"):
+                d = dist[["Postcode Area", "Group", "Old days", "New days", "Weight kg"]].copy()
+                d["Changed"] = (d["Old days"].astype(str) != d["New days"].astype(str)).map({True: "Yes", False: ""})
+                st.dataframe(d, hide_index=True, use_container_width=True)
+            out = sh.get("Outliers")
+            if out is not None and not out.empty:
+                st.caption("Outliers (no days: pallet network): " + ", ".join(map(str, out["Postcode Area"])))
+        st.caption(f"From {book.name}")
 
 
 # ---- Day pattern maps: the anneal and sweep maps (one row of five weekday maps per depot) --------
