@@ -31,7 +31,7 @@ if kind == "full":
                                        "current": "Existing matrix (MATRIX_CURRENT)"}.get)
     plan_source = c2.selectbox("Plan for the planning estimate", ["sweep", "anneal"], disabled=running,
                                format_func=str.capitalize)
-    skip = st.checkbox("Skip depot assignment (keep the current depot file, DEPOT_ASSIGNED)", disabled=running)
+    skip = st.checkbox("Skip depot assignment (keep the current depot file, DEPOT_OUT)", disabled=running)
     cfg, err = lib.settings()
     if err:
         st.error(err)

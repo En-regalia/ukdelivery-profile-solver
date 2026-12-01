@@ -58,7 +58,7 @@ with tab_view:
 with tab_env:
     st.caption("Paths on this computer, from .env in the project folder. Edit .env in Notepad to change them.")
     e = lib.env()
-    keys = ["CONSOLIDATED_PATH", "DEPOT_PATH", "DEPOT_INFO_PATH", "DEPOT_OUT", "DEPOT_ASSIGNED", "MATRIX_OUT",
+    keys = ["CONSOLIDATED_PATH", "DEPOT_PATH", "DEPOT_INFO_PATH", "DEPOT_OUT", "MATRIX_OUT",
             "MATRIX_CURRENT", "RUN_OUTPUT_DIR", "R_OUTPUT_DIR", "A_OUTPUT_DIR", "S_OUTPUT_DIR", "P_OUTPUT_DIR",
             "V_ORDERS_DIR", "ONSUD_DIR", "MAP_IMAGE_PATH", "SETTINGS_PATH"]
     rows = []

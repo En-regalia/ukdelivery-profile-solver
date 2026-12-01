@@ -46,6 +46,19 @@ def consolidated_path(required=False):
     return Path(value) if value else None
 
 
+def depot_file():
+    """The depot assignment file (postcode area -> depot): DEPOT_OUT in .env, which assign_depot.py writes and
+    build_matrix.py reads. The old name DEPOT_ASSIGNED still works when DEPOT_OUT is not set. None if neither."""
+    value = env_path("DEPOT_OUT")
+    if not value and env_path("DEPOT_ASSIGNED"):
+        value = env_path("DEPOT_ASSIGNED")
+        if "DEPOT_ASSIGNED" not in _warned:
+            _warned.append("DEPOT_ASSIGNED")
+            print("Note: DEPOT_ASSIGNED in .env is now DEPOT_OUT (one name for the depot assignment file), "
+                  "please rename it.")
+    return Path(value) if value else None
+
+
 def pick_raw_file(folder=None):
     """The raw export in data/raw: the only .csv there, or the one the user picks from a numbered list.
     Stops with a clear message when there is none."""

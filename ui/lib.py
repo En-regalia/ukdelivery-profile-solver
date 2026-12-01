@@ -43,7 +43,7 @@ def data_dir(name):
     return ROOT / "data" / name
 
 
-PATH_KEYS = ["CONSOLIDATED_PATH", "DEPOT_PATH", "DEPOT_INFO_PATH", "DEPOT_OUT", "DEPOT_ASSIGNED", "MATRIX_OUT",
+PATH_KEYS = ["CONSOLIDATED_PATH", "DEPOT_PATH", "DEPOT_INFO_PATH", "DEPOT_OUT", "MATRIX_OUT",
              "MATRIX_CURRENT", "RUN_OUTPUT_DIR", "R_OUTPUT_DIR", "A_OUTPUT_DIR", "S_OUTPUT_DIR", "P_OUTPUT_DIR",
              "V_ORDERS_DIR", "ONSUD_DIR", "MAP_IMAGE_PATH", "KEYWORD_PATH", "SETTINGS_PATH"]
 # Folders that are made when a job first writes to them: missing is fine if the parent folder exists

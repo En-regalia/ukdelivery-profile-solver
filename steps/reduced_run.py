@@ -2,7 +2,7 @@
 # Start it from main.py in the project root (option 2), or on its own as below.
 #
 # Steps: build matrix, anneal, sweep, planning estimate. Depot assignment is skipped: the
-# existing depot assignment file (DEPOT_ASSIGNED in .env) is reused as it is.
+# existing depot assignment file (DEPOT_OUT in .env) is reused as it is.
 #
 # Run, for example:
 #   python steps/reduced_run.py "C:/.../data/volume_reduction/10Blanket_11-27_10-00.csv"
@@ -140,10 +140,12 @@ def check_orders_file(path):
 
 check_orders_file(ORDERS)
 
-DEPOT_ASSIGNED = Path(clean(os.getenv("DEPOT_ASSIGNED")))
-if not clean(os.getenv("DEPOT_ASSIGNED")) or not DEPOT_ASSIGNED.is_file():
-    raise SystemExit(f"Depot assignment file not found: DEPOT_ASSIGNED={os.getenv('DEPOT_ASSIGNED')}\n"
-                     "Run a full run from main.py (or steps/assign_depot.py) first, or point DEPOT_ASSIGNED in .env at it.")
+from common.run_info import depot_file
+DEPOT_ASSIGNED = depot_file()                 # DEPOT_OUT in .env (old name DEPOT_ASSIGNED still read)
+if DEPOT_ASSIGNED is None or not DEPOT_ASSIGNED.is_file():
+    raise SystemExit(f"Depot assignment file not found: DEPOT_OUT={DEPOT_ASSIGNED or 'not set'}\n"
+                     "Run a full run (or steps/assign_depot.py) first, or point DEPOT_OUT in .env at the "
+                     "postcode_depot_assigned.csv it wrote.")
 
 OUT_DIR = (Path(clean(args.out)) if args.out else default_out_dir()).resolve()
 check_path_length(OUT_DIR)

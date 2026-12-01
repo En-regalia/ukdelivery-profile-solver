@@ -26,7 +26,6 @@ Settings: settings.toml [report], [cost], [data], [depots], [fleet], [vehicles].
 Each step's own Excel output (assignment, anneal, sweep, Example_weeks) is unchanged.
 """
 import calendar
-import os
 from datetime import date
 from pathlib import Path
 
@@ -599,7 +598,8 @@ def locked_message(path):
 def step_outputs(plan_source):
     """Key figures from each step's own output, for the detail sheet. Missing files are skipped."""
     out = {}
-    assigned = (os.getenv("DEPOT_ASSIGNED") or "").strip().strip('"')
+    from common.run_info import depot_file
+    assigned = depot_file()                 # DEPOT_OUT (old name DEPOT_ASSIGNED still read)
     if assigned and Path(assigned).exists():
         a = pd.read_csv(assigned, dtype=str, keep_default_na=False, encoding="utf-8-sig")
         if {"Current depot", "Depot"} <= set(a.columns):
