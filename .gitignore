@@ -37,3 +37,4 @@ settings.toml
 # app job logs and settings backups
 logs/
 settings_backup_*.toml
+/structure.txt
