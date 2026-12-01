@@ -74,6 +74,31 @@ sheets = lib.read_sheets(str(book), lib.mtime(book))
 summary = sheets["Summary"]
 st.caption(f"{book.name}. Plan: {info.get('Plan', '?')}. {info.get('Reductions', '')}")
 
+
+def rerun_args(info):
+    """The scenario job's options from this run's run_info.txt, or None if something is missing."""
+    import re
+    plan, matrix = info.get("Plan"), info.get("Matrix")
+    pcts = re.findall(r"(\d+(?:\.\d+)?)%", info.get("Reductions", "").split(";")[0])
+    seeds = re.match(r"\s*(\d+)", info.get("Seeds", ""))
+    if not (plan and Path(plan).exists() and matrix and Path(matrix).is_file() and pcts and seeds):
+        return None
+    return ["scenario", "--plan", plan, "--matrix", matrix, "--pcts", ",".join(pcts), "--seeds", seeds.group(1)]
+
+
+with st.expander("Run these scenarios again with the latest code"):
+    st.caption("Runs the same reductions, seeds, plan and matrix again, so the customer reports pick up new "
+               "sheets and pricing (Monthly view, pallet network charging matrix, overflow rule). The plan itself "
+               "is reused, nothing is re-planned. It writes a new scenario run; pick it above when it is done. "
+               "A reduced run (the whole plan rerun on an orders file) is rebuilt from the Results page instead.")
+    again = rerun_args(info)
+    if again is None:
+        st.warning("This run's run_info.txt does not name a plan folder and matrix that still exist, so it cannot "
+                   "be run again from here. Use 'Make new reduction scenarios' above.")
+    elif st.button("Run again", type="primary", disabled=running, key="vol_again"):
+        lib.start_job(again, "Volume reduction scenarios (again)")
+        st.rerun()
+
 bands = summary["Band"].unique().tolist()
 c1, c2 = st.columns([1, 2])
 band = c1.selectbox("Weeks", bands, index=bands.index("All weeks") if "All weeks" in bands else 0, key="vol_band",
