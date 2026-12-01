@@ -988,6 +988,8 @@ def run_distance_stage(helper, depot_xy):
     # Closing depot: the area's current depot when that depot closes (filter on it in Excel)
     t["Closing depot"] = np.where(t["Current depot"].isin(CLOSING_DEPOTS), t["Current depot"], "")
     cols.insert(cols.index("Changed") + 1, "Closing depot")
+    leftovers = leftovers.copy()
+    leftovers["Closing depot"] = np.where(leftovers["Current depot"].isin(CLOSING_DEPOTS), leftovers["Current depot"], "")
     if stages:
         t["Stage"] = stage_of.to_numpy()
         for n, *_ in stage_tables[:-1]:
