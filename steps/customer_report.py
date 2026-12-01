@@ -466,7 +466,8 @@ class Sheet:
                 if isinstance(val, np.generic):
                     val = val.item()
                 c = self.ws.cell(self.row, j, val)
-                rf = row_formats.get(rec[0]) if row_formats and j > 1 else None
+                key = rec[list(df.columns).index("Measure")] if "Measure" in df.columns else rec[0]
+                rf = row_formats.get(key) if row_formats and col != "Measure" and j > 1 else None
                 if isinstance(val, str) and val == "-":
                     c.alignment = Alignment(horizontal="right")
                 elif rf and isinstance(val, (int, float)):
@@ -695,15 +696,18 @@ def month_budget(year, month):
     return annual / working_days(year) * working_days(year, month) if annual else None
 
 
-def monthly_view(V, D, O, weeks, actual, pn_before):
+def monthly_view(V, D, O, weeks, actual, pn_before, depot=None):
     """Before and after by calendar month, in the layout of the monthly KPI table: routes, deliveries,
     kg on vehicles and km; the pallet network (orders, pallets, kg); and the estimated cost.
 
     Only the sample weeks are planned, so each month is the sample days that fall in it, scaled up to the
     month's working days in the budget year (working days / sample days). A month with no sample day shows
     "-" and the total covers the months that have data.
-    Vehicle cost: before = the month's budget; after = budget x (vehicle_share x routes ratio + rest x km
-    ratio), as on Detail - Cost. Pallet network cost = pallets x [cost] pallet_rate.
+    Vehicle cost: the month's budget makes a cost per route (vehicle_share of it / all depots' routes before)
+    and a cost per km (the rest / all depots' km before); cost = routes x cost per route + km x cost per km.
+    For all depots that is the budget before and budget x (vehicle_share x routes ratio + rest x km ratio)
+    after, as on Detail - Cost; for one depot (depot=...) it shares the budget by its routes and km.
+    Pallet network cost = pallets x [cost] pallet_rate. Pallet network orders count at their own depot.
     Pallet network after = orders whose area is in no plan or that did not fit the fleet or the route cap.
     Returns ([before, after, change] DataFrames with Measure, Jan..Dec, Total), notes."""
     dates = sample_dates(weeks)
@@ -726,6 +730,11 @@ def monthly_view(V, D, O, weeks, actual, pn_before):
     po = months_col(po, "day")                       # orders sent to the pallet network by the plan
     known_before = pn_before is not None and actual  # real routes: pallet network orders from the vehicle column
     pb = months_col(pn_before[pn_before["day"].isin(DAYS)], "day") if known_before else None
+    vall = v
+    if depot is not None:
+        v, d = v[v["Depot"] == depot], d[d["Depot"] == depot] if len(d) else d
+        po = po[po["depot"] == depot] if len(po) else po
+        pb = pb[pb["depot"] == depot] if pb is not None and len(pb) else pb
     vs = C.get("vehicle_share", 0.7)
     months = [m for m in range(1, 13) if sample_days.get(m)]
     raw = {"Before": {}, "After": {}}
@@ -751,12 +760,13 @@ def monthly_view(V, D, O, weeks, actual, pn_before):
                  "Total KM": x["Route km"].sum(), "Pallet network deliveries": pn[0],
                  "Pallet network pallets": pn[1], "Pallet network KG": pn[2]}
             raw[plan][m] = {k: val * scale for k, val in q.items()}
-        b, a = raw["Before"][m], raw["After"][m]
         budget = month_budget(year, m)
-        if budget:
-            ratio = (vs * (a["Total routes"] / b["Total routes"] if b["Total routes"] else 1)
-                     + (1 - vs) * (a["Total KM"] / b["Total KM"] if b["Total KM"] else 1))
-            b["Operating cost"], a["Operating cost"] = budget, budget * ratio
+        allb = vall[(vall["Plan"] == "Before") & (vall["Month"] == m)]
+        routes_all, km_all = len(allb) * scale, allb["Route km"].sum() * scale
+        if budget and routes_all and km_all:
+            per_route, per_km = vs * budget / routes_all, (1 - vs) * budget / km_all
+            for q in (raw["Before"][m], raw["After"][m]):
+                q["Operating cost"] = q["Total routes"] * per_route + q["Total KM"] * per_km
 
     def costs(q):
         """Cost rows from the quantities (and Operating cost, if a budget is set)."""
@@ -956,8 +966,28 @@ def build(run_dir, stamp, band_of, vehicles, orders_sim, daily, orders_all, plan
     s.table(mv_c, heading="Change (after - before)", row_formats=fmts)
     for line in mv_notes:
         s.text(line, italic=True)
+    s.text("By depot: see the Monthly view by depot sheet (filter on Depot and Plan).", italic=True)
     s.finish(freeze="B1")
     s.ws.column_dimensions["A"].width = 30
+
+    # one long table, every depot (and all depots), for filtering in Excel and the depot picker in the app
+    s = Sheet(wb, "Monthly view by depot", tab="2E7D32")
+    s.title("Month by month by depot: before and after")
+    long = []
+    for dep in [None] + sorted(set(V["Depot"])):
+        tabs, _ = monthly_view(V, D, O, weeks, actual, pn_before, depot=dep)
+        for plan, t in zip(["Before", "After", "Change"], tabs):
+            long.append(t.assign(Depot=dep or ALL, Plan=plan))
+    long = pd.concat(long, ignore_index=True)
+    long = long[["Depot", "Plan"] + [c for c in long.columns if c not in ("Depot", "Plan")]]
+    first = s.row
+    s.table(long, row_formats=fmts)
+    s.ws.auto_filter.ref = f"A{first}:{get_column_letter(len(long.columns))}{first + len(long)}"
+    s.text("A depot's operating cost is its share of the budget: its routes x the cost per route plus its km x the "
+           "cost per km, both from all depots' 'before' that month. Pallet network orders count at the depot whose "
+           "area they are in (before) or that could not carry them (after, over fleet or route cap). Notes as on "
+           "the Monthly view sheet.", italic=True)
+    s.finish(freeze=f"D{first + 1}")
 
     # ---- 2. Summary by band ----
     s = Sheet(wb, "Summary", tab="1F4E79")

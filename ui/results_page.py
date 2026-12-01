@@ -68,12 +68,34 @@ def by_depot_chart(raw):
             lib.grouped_bars(d, height=260, colours=["#9aa5b1", "#1f5fa8"])
 
 
+def monthly_by_depot(blocks, depot_blocks):
+    """The Monthly view with a depot picker: All depots or one depot, from the 'by depot' sheet."""
+    table = next((b[2] for b in depot_blocks if b[0] == "table"), None)
+    if table is None or "Depot" not in table:
+        lib.show_blocks(blocks)
+        return
+    depots = list(dict.fromkeys(table["Depot"]))
+    dep = st.segmented_control("Depot", depots, default=depots[0], key="monthly_depot") or depots[0]
+    for b in blocks:
+        if b[0] == "title" and b[2] >= 14:
+            st.subheader(f"{b[1]}: {dep}")
+    for plan, heading in [("Before", "Before"), ("After", "After"), ("Change", "Change (after - before)")]:
+        t = table[(table["Depot"] == dep) & (table["Plan"] == plan)].drop(columns=["Depot", "Plan"])
+        st.markdown(f"**{heading}**")
+        st.dataframe(t, hide_index=True, use_container_width=True)
+    for b in blocks:
+        if b[0] == "text" and not b[1].startswith("By depot:"):
+            st.caption(b[1])
+    if dep != depots[0]:
+        st.caption(next((b[1] for b in depot_blocks if b[0] == "text" and "share of the budget" in b[1]), ""))
+
+
 with tab_sum:
     if not report:
         st.warning("This run has no customer report (settings.toml [planning] customer_report = false?).")
     else:
         sheets = lib.read_report(str(report), lib.mtime(report))
-        front = [s for s in sheets if not s.startswith("Detail")]
+        front = [s for s in sheets if not s.startswith("Detail") and s != "Monthly view by depot"]
         main = sheets.get("Customer summary", [])
         tables = [b for b in main if b[0] == "table"]
         # headline: key measures as tiles
@@ -97,6 +119,8 @@ with tab_sum:
                     if depot is not None:
                         st.markdown("**By depot, before and after**")
                         by_depot_chart(depot[3])
+                elif name == "Monthly view" and sheets.get("Monthly view by depot"):
+                    monthly_by_depot(blocks, sheets["Monthly view by depot"])
                 else:
                     lib.show_blocks(blocks)
         st.caption(f"From {report.name}. Working detail is on the Detail tab.")
