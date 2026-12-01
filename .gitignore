@@ -34,3 +34,4 @@ __pycache__/
 
 # Actual settings file not to be shared
 settings.toml
+/structure.txt
