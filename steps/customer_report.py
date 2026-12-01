@@ -36,6 +36,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+import sys, pathlib  # noqa: E401
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))   # project root: common/, steps/, settings.py
 from common.matrix_common import DAYS
 from settings import (SETTINGS, SETTINGS_PATH, CLOSING_DEPOTS, LOCKED_DEPOTS,
                       fleet_caps, is_active)
@@ -611,7 +613,7 @@ def step_outputs(plan_source):
                         [c for c in ["Postcode Area", "Current depot", "Depot", "Km to depot", "Review"] if c in a.columns]]
     src = Path(plan_source) if plan_source else None
     if src and src.exists():
-        import planning_estimate as pe
+        from steps import planning_estimate as pe
         try:
             files = list(pe.plan_files(src).values())     # newest plan file per depot
         except PermissionError as e:

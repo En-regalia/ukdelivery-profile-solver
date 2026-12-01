@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 load_dotenv()
 DEPOT_PATH = Path(os.environ["DEPOT_PATH"])
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # settings.py sits one folder up
-from run_info import consolidated_path
+from common.run_info import consolidated_path
 ORDERS_PATH = consolidated_path(required=True)   # CONSOLIDATED_PATH in .env
 from settings import TEAM_CODES
 TEAM_TO_DEPOT = TEAM_CODES     # settings.toml [depots.team_codes] (was TEAM_TO_DEPOT in .env)

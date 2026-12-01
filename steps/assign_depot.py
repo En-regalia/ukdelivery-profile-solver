@@ -62,13 +62,13 @@ import pandas as pd
 
 # ---- Settings -------------------------------------------------------------
 load_dotenv()
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # settings.py sits one folder up
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # project root: common/, steps/, settings.py
 from settings import SETTINGS, ACTIVE_DEPOTS as _ACTIVE, LOCKED_DEPOTS, CLOSING_DEPOTS, fleet_caps
 
 DEPOT_PATH = Path(os.environ["DEPOT_PATH"])
 DEPOT_INFO_PATH = Path(os.environ["DEPOT_INFO_PATH"])
 DEPOT_OUT = Path(os.environ["DEPOT_OUT"])
-from run_info import consolidated_path
+from common.run_info import consolidated_path
 ORDERS_PATH = consolidated_path()   # CONSOLIDATED_PATH in .env: volume for the capacity limits
 RUN_STAMP = datetime.now().strftime("%m-%d_%H-%M")   # set when the script starts
 
@@ -286,7 +286,7 @@ def orders_route_caps(helper, depot_xy):
         print(f"Note: CONSOLIDATED_PATH not set or not found, so route caps are MAX_ROUTE_KM ({MAX_ROUTE_KM} km) "
               "or [assignment.route_cap_km], and capacity uses the nominal [vehicles] sizes")
         return {}
-    import planning_estimate as pe       # imported here: it is only needed for this step
+    from steps import planning_estimate as pe       # imported here: it is only needed for this step
     print(f"Route caps from actual routes in {raw}")
     orders = pe.load_orders(raw)
     coords = {a: (e / 1000, n / 1000) for a, e, n in zip(helper[AREA], helper[EAST], helper[NORTH])
@@ -357,7 +357,7 @@ def fill_key(t, dist, names):
 
 def distance_stage(helper, depot_xy, volume, check_pallets=True):
     """Assignment table (one row per area) and leftovers list. See the module docstring for the rules."""
-    from routing import vehicle_route    # imported here so the "nearest" method does not need it
+    from common.routing import vehicle_route    # imported here so the "nearest" method does not need it
 
     names = list(depot_xy)
     if len(names) < 2:
@@ -520,7 +520,7 @@ def max_fleet_capacity(depots, check_pallets):
 
 def preference_stage(helper, depot_xy, volume, check_pallets=True):
     """Watford-first assignment table, flagged list and depot loads. See the module docstring."""
-    from routing import vehicle_route    # imported here so the "nearest" method does not need it
+    from common.routing import vehicle_route    # imported here so the "nearest" method does not need it
 
     names = list(depot_xy)
     for role, d in (("preferred_depot", PREFERRED_DEPOT), ("cover_depot", COVER_DEPOT)):

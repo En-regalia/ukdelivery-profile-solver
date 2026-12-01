@@ -10,8 +10,8 @@ import pandas as pd
 import glob
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # run_info.py sits one folder up
-from run_info import consolidated_path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # project root: common/, steps/, settings.py
+from common.run_info import consolidated_path
 
 # ---- Settings -------------------------------------------------------------
 ORDERS_PATH = consolidated_path(required=True)   # CONSOLIDATED_PATH in .env

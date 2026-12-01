@@ -1,11 +1,11 @@
 # reduced_run.py - reruns the pipeline on a reduced-volume orders file from scenario_reduction.py.
-# Keep it in the same folder as the scripts.
+# Start it from main.py in the project root (option 2), or on its own as below.
 #
 # Steps: build matrix, anneal, sweep, planning estimate. Depot assignment is skipped: the
 # existing depot assignment file (DEPOT_ASSIGNED in .env) is reused as it is.
 #
 # Run, for example:
-#   python reduced_run.py "C:/.../Python_project/Data/volume_reduction/10Blanket_11-27_10-00.csv"
+#   python steps/reduced_run.py "C:/.../data/volume_reduction/10Blanket_11-27_10-00.csv"
 # or with no argument, and paste the path when asked.
 #
 # The reduced file stands in for CONSOLIDATED_PATH (build_matrix, sweep and
@@ -23,8 +23,11 @@
 import argparse
 import os
 import re
+import sys
 from datetime import datetime
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # project root: common/, steps/, settings.py
 
 from dotenv import load_dotenv
 load_dotenv()                      # read .env before any script reads its settings
@@ -38,7 +41,7 @@ def parse_args():
     p = argparse.ArgumentParser(
         description="Rerun matrix, anneal, sweep and planning estimate on a reduced-volume orders file.")
     p.add_argument("orders", nargs="?",
-                   help="reduced orders CSV (Data/volume_reduction/<pct><Mode>_<MM-DD_HH-MM>.csv). "
+                   help="reduced orders CSV (data/volume_reduction/<pct><Mode>_<MM-DD_HH-MM>.csv). "
                         "Asked for if left out.")
     p.add_argument("--out", help="folder for this run's outputs "
                                  "(default: R_OUTPUT_DIR/Run_<MM-DD_HH-MM>)")
@@ -100,7 +103,7 @@ def check_path_length(out_dir):
             f"  Output folder ({len(str(out_dir))} characters): {out_dir}\n"
             f"Keep the output folder to {EXCEL_MAX_PATH - 1 - LONGEST_XLSX} characters or less: shorten "
             "R_OUTPUT_DIR in .env or the scenario folder names, or use --out, e.g.  "
-            "python reduced_run.py \"<orders csv>\" --out C:/runs/r20")
+            "python steps/reduced_run.py \"<orders csv>\" --out C:/runs/r20")
 
 
 args = parse_args()
@@ -119,7 +122,7 @@ def check_orders_file(path):
         head = f.read(4)
     if head[:2] == b"PK":
         raise SystemExit(f"{path.name} is an Excel workbook (or other zip file), not a CSV. Use the "
-                         "<pct><Mode>_<MM-DD_HH-MM>.csv file in Data/volume_reduction.")
+                         "<pct><Mode>_<MM-DD_HH-MM>.csv file in data/volume_reduction.")
     try:
         cols = pd.read_csv(path, nrows=0, encoding="utf-8-sig").columns
     except UnicodeDecodeError:
@@ -131,7 +134,7 @@ def check_orders_file(path):
     if missing:
         raise SystemExit(f"{path.name} does not look like an orders file: {len(cols)} columns, missing {missing}.\n"
                          f"Columns found: {', '.join(map(str, cols[:10]))}{' ...' if len(cols) > 10 else ''}\n"
-                         "Use a <pct><Mode>_<MM-DD_HH-MM>.csv file in Data/volume_reduction "
+                         "Use a <pct><Mode>_<MM-DD_HH-MM>.csv file in data/volume_reduction "
                          "(not one in its removed/ folder, the Scenario_reduction workbook or a summary CSV).")
 
 
@@ -140,7 +143,7 @@ check_orders_file(ORDERS)
 DEPOT_ASSIGNED = Path(clean(os.getenv("DEPOT_ASSIGNED")))
 if not clean(os.getenv("DEPOT_ASSIGNED")) or not DEPOT_ASSIGNED.is_file():
     raise SystemExit(f"Depot assignment file not found: DEPOT_ASSIGNED={os.getenv('DEPOT_ASSIGNED')}\n"
-                     "Run full_run.py (or Matrix/assign_depot.py) first, or point DEPOT_ASSIGNED in .env at it.")
+                     "Run a full run from main.py (or steps/assign_depot.py) first, or point DEPOT_ASSIGNED in .env at it.")
 
 OUT_DIR = (Path(clean(args.out)) if args.out else default_out_dir()).resolve()
 check_path_length(OUT_DIR)
@@ -153,7 +156,7 @@ for folder in [*folders.values(), OUT_DIR / "Matrix"]:
     folder.mkdir(parents=True, exist_ok=True)
 
 # Baseline for the reduction comparison, found now: P_OUTPUT_DIR is pointed at this run below.
-import reduction_compare
+from steps import reduction_compare
 if args.baseline:
     BASELINE = reduction_compare.find_plan_workbook(args.baseline)
     if not BASELINE:
@@ -161,7 +164,7 @@ if args.baseline:
 else:
     BASELINE = reduction_compare.default_baseline()
 
-from run_info import write_run_info, reduction_method
+from common.run_info import write_run_info, reduction_method
 write_run_info(OUT_DIR, "reduced_run.py", [
     ("Source data", ORDERS), ("Method", reduction_method(ORDERS) or "not from the file name"),
     ("Depot file", f"{DEPOT_ASSIGNED} (reused, not reassigned)"),
@@ -179,10 +182,10 @@ for key, folder in folders.items():
 
 import common.matrix_common as matrix_common
 
-import Matrix.build_matrix
-import anneal_regional
-import sweep_plan
-import planning_estimate
+import steps.build_matrix
+from steps import anneal_regional
+from steps import sweep_plan
+from steps import planning_estimate
 
 anneal_regional.AUTO_OPEN = False  # unattended: skip os.startfile
 
@@ -227,7 +230,7 @@ def sweep_newest_anneal():
         planning_estimate.choose_plan_source = saved_choose
 
 
-step("1. Build matrix (reduced orders)", Matrix.build_matrix.main)
+step("1. Build matrix (reduced orders)", steps.build_matrix.main)
 
 if not matrix_common.MATRIX_PATH.exists():
     raise SystemExit(f"Matrix not found: {matrix_common.MATRIX_PATH}")

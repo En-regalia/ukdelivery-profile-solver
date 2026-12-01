@@ -28,7 +28,7 @@ stops and says where.
 
 Also written (turn off with --export-orders none / --customer-reports none):
   <pct><Mode>_<MM-DD_HH-MM>.csv           the whole orders CSV in its own format, reduced, written to
-                                          Data/volume_reduction (V_ORDERS_DIR), e.g. 20Rand_11-27_17-28.csv
+                                          data/volume_reduction (V_ORDERS_DIR), e.g. 20Rand_11-27_17-28.csv
                                           (Mode: Blanket, Rand, Furth, Near); run reduced_run.py on it
   removed/<same name>                     the orders taken out (subfolder of the same folder)
   run_info.txt                            in the Run_<stamp> output folder: source, plan, settings
@@ -53,6 +53,8 @@ from datetime import datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # project root: common/, steps/, settings.py
 
 MODE_BLANKET = "Blanket"
 MODE_RANDOM = "Random orders"
@@ -98,7 +100,7 @@ def prepare_environment(args):
     """planning_estimate reads A_OUTPUT_DIR and P_OUTPUT_DIR, and matrix_common reads MATRIX_OUT and
     MATRIX_CURRENT, at import time. .env wins; anything still missing is filled from the arguments
     so the import cannot fail on a path this script does not use."""
-    load_dotenv(Path(__file__).with_name(".env"))
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")   # .env in the project root
     load_dotenv()
     plan = Path(args.plan)
     os.environ.setdefault("A_OUTPUT_DIR", str(plan.parent if plan.is_file() else plan))
@@ -128,8 +130,8 @@ def import_sources():
     """Import the checked scripts. Stop and report on failure; never patch them."""
     try:
         import common.matrix_common as matrix_common
-        import planning_estimate as pe
-        import routing
+        from steps import planning_estimate as pe
+        from common import routing
     except SystemExit as e:
         raise SystemExit(f"Import of the source scripts stopped: {e}") from None
     except Exception as e:  # noqa: BLE001 - report any import failure plainly
@@ -483,7 +485,7 @@ def main(argv=None):
         report_rows = customer_reports(pd, pe, report_runs, removed, band_of, orders, args.plan, run_dir,
                                        stamp, seeds[0])
     out = run_dir / f"Scenario_reduction_{stamp}.xlsx"
-    from run_info import write_run_info, volume_orders_dir
+    from common.run_info import write_run_info, volume_orders_dir
     write_run_info(run_dir, "scenario_reduction.py", [
         ("Source data", orders_path), ("Plan", args.plan), ("Matrix", matrix_common.MATRIX_PATH),
         ("Reductions", f"{', '.join(f'{round(p * 100)}%' for p in pcts)}; modes {', '.join(MODES)}"),
@@ -575,18 +577,18 @@ def summarise(pd, scen, base, band_of):
 
 
 def DEPOT_GRID_KM():
-    import routing
+    from common import routing
     return routing.DEPOT_GRID_KM
 
 
 def routing_version():
     """Last git commit that touched routing.py, plus whether the working copy differs from it."""
     import subprocess
-    here = Path(__file__).parent
+    here = Path(__file__).resolve().parents[1]      # project root
     try:
-        log = subprocess.run(["git", "log", "-1", "--format=%h %ad %s", "--date=short", "--", "routing.py"],
+        log = subprocess.run(["git", "log", "-1", "--format=%h %ad %s", "--date=short", "--", "common/routing.py"],
                              cwd=here, capture_output=True, text=True, timeout=10).stdout.strip()
-        dirty = subprocess.run(["git", "status", "--porcelain", "--", "routing.py"],
+        dirty = subprocess.run(["git", "status", "--porcelain", "--", "common/routing.py"],
                                cwd=here, capture_output=True, text=True, timeout=10).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return "unknown (git not available)"
@@ -638,7 +640,7 @@ def notes_rows(args, orders_path, matrix_path, pcts, seeds, n_time, route_cap, p
              ("Route cache", f"vehicle_route memo by depot position and set of areas: {cache.misses:,} routed, "
                              f"{cache.hits:,} reused. Same values as a fresh call (baseline check uses the "
                              f"uncached routing for planning_estimate's side)"),
-             ("Reduced order files", "Data/volume_reduction/<pct><Mode>_<MM-DD_HH-MM>.csv: the whole orders CSV, same columns and header, "
+             ("Reduced order files", "data/volume_reduction/<pct><Mode>_<MM-DD_HH-MM>.csv: the whole orders CSV, same columns and header, "
                                      "with the reduction applied week by week to weekday orders by the same "
                                      "rule as the scenarios (random orders: first seed), so the example weeks "
                                      "match the Scenarios sheet exactly. Weekend rows, and rows planning_estimate "
@@ -679,7 +681,7 @@ def number_text(values):
 
 def export_orders(pd, pe, DAYS, orders_path, orders, pcts, seed, area_dep, coords, depot_xy, weeks, scen,
                   run_dir, stamp):
-    """Write <pct><Mode>_<MM-DD_HH-MM>.csv to Data/volume_reduction and the rows taken out to its removed/ subfolder, in the raw orders format.
+    """Write <pct><Mode>_<MM-DD_HH-MM>.csv to data/volume_reduction and the rows taken out to its removed/ subfolder, in the raw orders format.
 
     Every week in the file is reduced (weekday rows), with the same functions as the scenarios.
     Rows of the raw file are matched to load_orders rows by position: load_orders keeps the raw row
@@ -694,8 +696,8 @@ def export_orders(pd, pe, DAYS, orders_path, orders, pcts, seed, area_dep, coord
         raise SystemExit("STOP: could not match the raw orders file to load_orders rows; no order files written")
     kg_name, pal_name = raw.columns[pe.KG_COL], raw.columns[pe.PAL_COL]
     weekday_all = orders[orders["day"].isin(DAYS)]
-    # Data, not output: the reduced files go to Data/volume_reduction (V_ORDERS_DIR), no dated folder
-    from run_info import volume_orders_dir
+    # Data, not output: the reduced files go to data/volume_reduction (V_ORDERS_DIR), no dated folder
+    from common.run_info import volume_orders_dir
     out_dir = volume_orders_dir()
     rem_dir = out_dir / "removed"
     rem_dir.mkdir(parents=True, exist_ok=True)
@@ -754,7 +756,7 @@ def export_orders(pd, pe, DAYS, orders_path, orders, pcts, seed, area_dep, coord
 def customer_reports(pd, pe, report_runs, removed, band_of, orders, plan, run_dir, stamp, seed):
     """customer_report.build for each mode and reduction, with the scenario named on the front sheet."""
     try:
-        import customer_report
+        from steps import customer_report
     except Exception as e:  # noqa: BLE001
         print(f"Customer reports skipped: customer_report import failed: {type(e).__name__}: {e}")
         return []

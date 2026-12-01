@@ -30,9 +30,11 @@ from dotenv import load_dotenv
 import numpy as np
 import pandas as pd
 
-import planning_estimate as PE
+import sys, pathlib  # noqa: E401
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))   # project root: common/, steps/, settings.py
+from steps import planning_estimate as PE
 from common.matrix_common import AREA, DAYS, DEPOT, EAST, NORTH, map_days
-from routing import grid_distance_km, load_grid_refs
+from common.routing import grid_distance_km, load_grid_refs
 from common.maps_common import add_maps_sheet, load_uk_outline, plot_depot_maps
 
 # ---- dir paths and environment variables ----------------------------------------------------------
