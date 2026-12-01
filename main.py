@@ -8,6 +8,7 @@ With options, nothing is asked while the job runs (the app starts jobs this way)
     python main.py full --matrix built [--skip-assignment] [--plan-source sweep]
     python main.py reduced data/volume_reduction/20Rand_11-30_14-05.csv [--baseline <run folder>] [--out <folder>]
     python main.py consolidate [--raw <file in data/raw>]
+    python main.py report <run folder> [--plan-source sweep]   planning estimate + customer report again
     python main.py scenario --plan <run folder>/Sweep [--matrix built] [--pcts 10,15,20]
 
 Every script lives in common/, steps/ or tools/. Starting from here puts the project root on the
@@ -42,6 +43,40 @@ def scenario_reduction(argv=()):
     # scenario_reduction.py reads its own arguments (--plan, --matrix, --pcts ...) and asks nothing
     sys.argv = [str(ROOT / "steps" / "scenario_reduction.py"), *argv]
     runpy.run_path(str(ROOT / "steps" / "scenario_reduction.py"), run_name="__main__")
+
+
+def report_run(run, plan_source="sweep", matrix="built"):
+    """Planning estimate (and so the customer report) again on an existing run's plan, without the depot
+    assignment, matrix, anneal or sweep. Outputs go to the run's own Plan folder with a new stamp; the
+    app shows the newest. Orders: the file in the run's run_info.txt; a reduced run also uses its own matrix."""
+    run = Path(run)
+    info = {}
+    if (run / "run_info.txt").is_file():
+        for line in (run / "run_info.txt").read_text(encoding="utf-8", errors="replace").splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                info[k.strip()] = v.strip()
+    folders = {"A_OUTPUT_DIR": run / "Anneal", "S_OUTPUT_DIR": run / "Sweep", "P_OUTPUT_DIR": run / "Plan"}
+    plan_dir = folders["S_OUTPUT_DIR" if plan_source == "sweep" else "A_OUTPUT_DIR"]
+    if not plan_dir.is_dir():
+        raise SystemExit(f"No {plan_dir.name} folder in {run}: is this a run folder?")
+    for key, folder in folders.items():
+        folder.mkdir(exist_ok=True)
+        os.environ[key] = str(folder)
+    os.environ["RUN_SUBFOLDER"] = "0"
+    orders = info.get("Orders data") or info.get("Source data")
+    if orders and Path(orders).is_file():
+        os.environ["CONSOLIDATED_PATH"] = orders
+    elif orders:
+        print(f"Orders file of that run not found ({orders}); using CONSOLIDATED_PATH from .env")
+    own_matrix = sorted((run / "Matrix").glob("Matrix_*.csv")) if (run / "Matrix").is_dir() else []
+    if own_matrix:                                  # reduced runs build their own matrix
+        os.environ["MATRIX_CHOICE"] = str(own_matrix[-1])
+    print(f"Run folder: {run}\nOrders: {os.getenv('CONSOLIDATED_PATH')}\n"
+          f"Matrix: {os.getenv('MATRIX_CHOICE')}\nPlan: {plan_source}")
+    from steps import planning_estimate
+    planning_estimate.main()
+    print(f"Outputs in: {run}")
 
 
 def consolidate_raw():
@@ -95,6 +130,10 @@ def parse_args(argv):
     s.add_argument("--pcts", default="10,15,20", help="reductions in percent, comma separated")
     s.add_argument("--seeds", default="20", help="random-orders seeds")
     s.add_argument("--out", help="output folder (default R_OUTPUT_DIR)")
+    rp = sub.add_parser("report", help="planning estimate and customer report again for an existing run")
+    rp.add_argument("run", help="the run folder (Run_<stamp>)")
+    rp.add_argument("--plan-source", choices=["sweep", "anneal"], default="sweep")
+    rp.add_argument("--matrix", default="built", help='"built", "current" or a path: the one that run used')
     c = sub.add_parser("consolidate", help="consolidate the raw export in data/raw")
     c.add_argument("--raw", help="raw file name in data/raw (or a full path); default: the only one there")
     return p.parse_args(argv)
@@ -118,6 +157,10 @@ def run_with_options(argv):
         extra = ["--plan", a.plan, "--matrix", a.matrix, "--pcts", a.pcts, "--seeds", a.seeds] + \
                 (["--out", a.out] if a.out else [])
         job, args = scenario_reduction, (extra,)
+    elif a.job == "report":
+        os.environ["PLAN_SOURCE"] = a.plan_source
+        os.environ["MATRIX_CHOICE"] = a.matrix
+        job, args = report_run, (a.run, a.plan_source, a.matrix)
     else:
         if a.raw:
             os.environ["RAW_FILE"] = a.raw

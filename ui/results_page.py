@@ -30,6 +30,23 @@ st.title("Delivery plan: before and after")
 st.caption(f"{row['Type']} {row['Run']}" + (f", {row['Data']}" if row["Data"] else "")
            + (f", run {info['Run']}" if info.get("Run") else ""))
 
+with st.expander("Rebuild this run's customer report with the latest code"):
+    st.caption("Runs the planning estimate again on this run's own plan, so the customer report picks up new "
+               "sheets (such as the Monthly view) without the depot assignment, matrix, anneal or sweep. "
+               "The new files go into the run's Plan folder next to the old ones, and this page shows the newest.")
+    c1, c2, c3 = st.columns([1, 2, 1])
+    src = c1.selectbox("Plan", ["sweep", "anneal"], format_func=str.capitalize, key="rebuild_src")
+    own = (folder / "Matrix").is_dir()
+    mx = c2.selectbox("Matrix", ["built", "current"], key="rebuild_matrix", disabled=own,
+                      format_func={"built": "Built matrix (MATRIX_OUT)",
+                                   "current": "Existing matrix (MATRIX_CURRENT)"}.get,
+                      help="The matrix the run used. A reduced run uses its own matrix in its Matrix folder.")
+    c3.write("")
+    if c3.button("Rebuild", type="primary", disabled=lib.job_running() or not (folder / src.capitalize()).is_dir(),
+                 use_container_width=True):
+        lib.start_job(["report", str(folder), "--plan-source", src, "--matrix", mx], "Rebuild customer report")
+        st.switch_page("ui/run_page.py")
+
 tab_sum, tab_day, tab_cov, tab_days, tab_run, tab_ex, tab_detail, tab_export = st.tabs(
     ["Summary", "Day maps", "Postcode areas by depot", "Delivery days", "Day pattern maps", "Example routes",
      "Detail", "Export"])
