@@ -81,38 +81,72 @@ band = c1.selectbox("Weeks", bands, index=bands.index("All weeks") if "All weeks
 s = summary[summary["Band"] == band]
 pct_list = sorted(s["Reduction %"].unique().tolist())
 alld = s[s["Depot"] == "All depots"]
+order = [m for m in MODES if m in set(alld["Mode"])]
+DAYS_PER_WEEK = 5
+
+
+def peaks(rows, keys):
+    """Vehicles needed: per week, each depot's busiest day; all depots = the sum of those depot peaks
+    (vehicles do not move between depots). Averaged over the weeks, then over the random-order seeds."""
+    rows = rows if band == "All weeks" else rows[rows["Band"] == band]
+    rows = rows.assign(Seed=rows["Seed"].astype(str)) if "Seed" in rows else rows.assign(Seed="")
+    per = rows.groupby(keys + ["Seed", "Week", "Depot"], dropna=False)["Planned vehicles"].max().reset_index()
+    tot = per.groupby(keys + ["Seed", "Week"], dropna=False)["Planned vehicles"].sum().reset_index()
+    per = pd.concat([per, tot.assign(Depot="All depots")], ignore_index=True)
+    wk = per.groupby(keys + ["Seed", "Depot"], dropna=False)["Planned vehicles"].mean().reset_index()
+    return wk.groupby(keys + ["Depot"], dropna=False)["Planned vehicles"].mean().rename("Vehicles needed")
+
+
+need = peaks(sheets["Scenarios"], ["Mode", "Reduction %"])            # (Mode, %, Depot) -> vehicles needed
+need_base = peaks(sheets["Baseline"], [])                             # Depot -> vehicles needed today
+
+st.markdown("**Routes per day** = average vehicles out per working day (route-days in the week / 5). "
+            "**Vehicles needed** = vehicles on each depot's busiest day of the week, the fleet the week needs; "
+            "for all depots, the sum of the depots' busiest days. Both averaged over the sample weeks.")
 
 # Overview: every option side by side
 st.subheader("The options, all depots")
-over = alld.pivot_table(index="Mode", columns="Reduction %", values="Vehicles saved mean").reindex(
-    [m for m in MODES if m in set(alld["Mode"])])
-over.columns = [f"{c}% less volume" for c in over.columns]
-st.markdown("**Vehicles saved per week** (average over the sample weeks)")
-lib.grouped_bars(over.T.rename_axis("Reduction"))
+c3, c4 = st.columns(2)
+saved = alld.pivot_table(index="Mode", columns="Reduction %", values="Vehicles saved mean").reindex(order)
+saved = saved / DAYS_PER_WEEK
+saved.columns = [f"{c}% less" for c in saved.columns]
+with c3:
+    st.markdown("**Routes saved per day**")
+    lib.grouped_bars(saved.T.rename_axis("Reduction"), height=260)
+nd = need.xs("All depots", level="Depot").unstack("Reduction %").reindex(order)
+nd = nd.rsub(need_base.get("All depots", 0))                         # vehicles fewer than today
+nd.columns = [f"{c}% less" for c in nd.columns]
+with c4:
+    st.markdown("**Fewer vehicles needed** (busiest day)")
+    lib.grouped_bars(nd.T.rename_axis("Reduction"), height=260)
 
 pct = c2.segmented_control("Reduction", pct_list, default=pct_list[0], key="vol_pct",
                            format_func=lambda p: f"{p}%") or pct_list[0]
-t = alld[alld["Reduction %"] == pct].set_index("Mode").reindex([m for m in MODES if m in set(alld["Mode"])])
-base_veh = t["Baseline vehicles per week"].iloc[0] if len(t) else None
+t = alld[alld["Reduction %"] == pct].set_index("Mode").reindex(order)
+base_need = need_base.get("All depots")
 st.subheader(f"{pct}% less volume")
-if base_veh:
-    st.caption(f"Today's plan at full volume: {base_veh:,.1f} vehicles and "
-               f"{t['Baseline route km per week'].iloc[0]:,.0f} route km per week.")
+if len(t):
+    st.caption(f"Today's plan at full volume: {t['Baseline vehicles per week'].iloc[0] / DAYS_PER_WEEK:,.1f} routes "
+               f"per day, {base_need:,.1f} vehicles needed, {t['Baseline route km per week'].iloc[0]:,.0f} route km "
+               "per week.")
 cols = st.columns(len(t))
 for col, (mode, r) in zip(cols, t.iterrows()):
-    col.metric(mode, f"{r['Vehicles saved mean']:,.1f} fewer",
-               f"{r['Route km change % mean']:+.1f}% route km" if pd.notna(r["Route km change % mean"]) else None,
+    n = need.get((mode, pct, "All depots"))
+    col.metric(f"{mode}: vehicles needed", f"{n:,.1f}" if n is not None else "",
+               f"{n - base_need:+.1f} vs today" if n is not None and base_need is not None else None,
                delta_color="off", help=MODE_HELP.get(mode))
 table = pd.DataFrame({
     "Way": t.index,
-    "Vehicles per week": t["Planned vehicles mean"].round(1).values,
-    "Vehicles saved": t["Vehicles saved mean"].round(1).values,
-    "Saved range (seeds)": [f"{a:.1f} to {b:.1f}" if n > 1 else "" for a, b, n in
-                            zip(t["Vehicles saved min"], t["Vehicles saved max"], t["Seeds"])],
+    "Vehicles needed": [round(need.get((m, pct, "All depots"), float("nan")), 1) for m in t.index],
+    "Vehicles needed today": round(base_need, 1) if base_need is not None else None,
+    "Routes per day": (t["Planned vehicles mean"] / DAYS_PER_WEEK).round(1).values,
+    "Routes saved per day": (t["Vehicles saved mean"] / DAYS_PER_WEEK).round(1).values,
+    "Routes saved range (seeds)": [f"{a / DAYS_PER_WEEK:.1f} to {b / DAYS_PER_WEEK:.1f}" if n > 1 else ""
+                                   for a, b, n in zip(t["Vehicles saved min"], t["Vehicles saved max"], t["Seeds"])],
     "Route km change %": t["Route km change % mean"].round(1).values,
     "Weight removed %": t["Actual KG removed % mean"].round(1).values,
-    "Vehicles over fleet cap": t["Vehicles over fleet cap mean"].round(1).values,
-    "Pallet network kg": t["Pallet network KG (plan areas, by own depot) mean"].round(0).values,
+    "Vehicles over fleet cap (route-days a week)": t["Vehicles over fleet cap mean"].round(1).values,
+    "Pallet network kg a week": t["Pallet network KG (plan areas, by own depot) mean"].round(0).values,
 })
 st.dataframe(table, hide_index=True, use_container_width=True)
 
@@ -121,9 +155,11 @@ mode = st.segmented_control("By depot for", list(t.index), default=list(t.index)
 d = s[(s["Reduction %"] == pct) & (s["Mode"] == mode) & (s["Depot"] != "All depots")]
 st.dataframe(pd.DataFrame({
     "Depot": d["Depot"].values,
-    "Vehicles per week before": d["Baseline vehicles per week"].round(1).values,
-    "Vehicles per week": d["Planned vehicles mean"].round(1).values,
-    "Vehicles saved": d["Vehicles saved mean"].round(1).values,
+    "Vehicles needed today": [round(need_base.get(x, 0), 1) for x in d["Depot"]],
+    "Vehicles needed": [round(need.get((mode, pct, x), 0), 1) for x in d["Depot"]],
+    "Routes per day today": (d["Baseline vehicles per week"] / DAYS_PER_WEEK).round(1).values,
+    "Routes per day": (d["Planned vehicles mean"] / DAYS_PER_WEEK).round(1).values,
+    "Routes saved per day": (d["Vehicles saved mean"] / DAYS_PER_WEEK).round(1).values,
     "Route km change %": d["Route km change % mean"].round(1).values,
     "Weight removed %": d["Actual KG removed % mean"].round(1).values,
 }), hide_index=True, use_container_width=True)
