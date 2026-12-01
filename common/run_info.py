@@ -94,7 +94,12 @@ def raw_files(folder=None):
 
 def volume_orders_dir():
     """Folder for the reduced order files: V_ORDERS_DIR, else data/volume_reduction."""
-    return Path(env_path("V_ORDERS_DIR") or ORDERS_DIR / "volume_reduction")
+    value = env_path("V_ORDERS_DIR")
+    if value and not Path(value).exists() and not Path(value).parent.exists():
+        print(f"Note: V_ORDERS_DIR in .env does not exist ({value}), so {ORDERS_DIR / 'volume_reduction'} is used. "
+              "Update or remove V_ORDERS_DIR in .env.")
+        value = ""
+    return Path(value or ORDERS_DIR / "volume_reduction")
 
 
 def reduction_method(path):

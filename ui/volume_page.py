@@ -1,0 +1,172 @@
+"""Volume reduction page: make the reduction scenarios (scenario_reduction.py) and compare the options,
+for example 10, 15 and 20% less volume, each in four ways (blanket, random orders, areas furthest or
+nearest first). Figures come from the run's Scenario_reduction_<stamp>.xlsx; nothing is worked out here.
+"""
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+
+from ui import lib
+
+st.title("Volume reduction")
+st.caption("What happens to vehicles, route km and the fleet when customer volume falls, on the plan of a "
+           "chosen run. Each reduction is tried four ways; the range between 'areas furthest first' and "
+           "'areas nearest first' brackets what a real fall would do.")
+
+MODES = ["Blanket", "Random orders", "Area, furthest first", "Area, nearest first"]
+MODE_HELP = {"Blanket": "every order lighter by the same share",
+             "Random orders": "that share of orders removed at random (average over the seeds)",
+             "Area, furthest first": "whole postcode areas removed, furthest from the depot first",
+             "Area, nearest first": "whole postcode areas removed, nearest the depot first"}
+
+runs = lib.find_runs()
+scen_runs = runs[runs["Type"] == "Scenario reduction"] if not runs.empty else runs
+full = runs[(runs["Results"] == "Yes") & (runs["Type"] != "Reduced run")] if not runs.empty else runs
+running = lib.job_running()
+
+# ---- Make scenarios ----------------------------------------------------------------------
+with st.expander("Make new reduction scenarios", expanded=scen_runs.empty):
+    if full.empty:
+        st.info("Needs a full run with results first: its day plan is the one the reductions are run on.")
+    else:
+        base = lib.pick_run("Run whose plan to use", full, key="vol_base")
+        c1, c2 = st.columns(2)
+        source = c1.selectbox("Plan", ["Sweep", "Anneal"], key="vol_plan",
+                              help="The planning estimate uses the sweep plan unless you chose anneal.")
+        matrix = c2.selectbox("Matrix", ["built", "current"], key="vol_matrix",
+                              format_func={"built": "Built matrix (MATRIX_OUT)",
+                                           "current": "Existing matrix (MATRIX_CURRENT)"}.get,
+                              help="Use the matrix that run used, or the baseline check stops the run.")
+        c1, c2 = st.columns(2)
+        pcts = c1.text_input("Reductions, %", "10, 15, 20", key="vol_pcts")
+        seeds = c2.number_input("Random-order seeds", 1, 100, 20, key="vol_seeds",
+                                help="More seeds = a steadier average for 'random orders', but a longer run.")
+        plan_dir = Path(base["Folder"]) / source
+        clean = ",".join(p.strip() for p in pcts.replace(";", ",").split(",") if p.strip())
+        ok = plan_dir.is_dir() and clean and all(p.replace(".", "", 1).isdigit() for p in clean.split(","))
+        if not plan_dir.is_dir():
+            st.warning(f"No {source} folder in that run: {plan_dir}")
+        st.caption("Writes a Scenario_reduction workbook, a customer report for every option, and a reduced "
+                   "orders file for each option in data/volume_reduction (to rerun the whole plan on it).")
+        if st.button("Start", type="primary", disabled=running or not ok, key="vol_start"):
+            lib.start_job(["scenario", "--plan", str(plan_dir), "--matrix", matrix, "--pcts", clean,
+                           "--seeds", str(int(seeds))], "Volume reduction scenarios")
+            st.rerun()
+    job = lib.current_job()
+    if job and job["args"][0] == "scenario":
+        lib.live_log()
+
+if scen_runs.empty:
+    st.stop()
+
+# ---- Results -----------------------------------------------------------------------------
+st.divider()
+row = lib.pick_run("Scenario run", scen_runs, key="vol_run",
+                   default_folder=scen_runs["Folder"].iloc[0])
+folder = Path(row["Folder"])
+book = lib.newest(folder, "Scenario_reduction_*.xlsx")
+if not book:
+    st.warning("This scenario run has no Scenario_reduction workbook (it may have stopped early).")
+    st.stop()
+info = lib.read_run_info(folder)
+sheets = lib.read_sheets(str(book), lib.mtime(book))
+summary = sheets["Summary"]
+st.caption(f"{book.name}. Plan: {info.get('Plan', '?')}. {info.get('Reductions', '')}")
+
+bands = summary["Band"].unique().tolist()
+c1, c2 = st.columns([1, 2])
+band = c1.selectbox("Weeks", bands, index=bands.index("All weeks") if "All weeks" in bands else 0, key="vol_band",
+                    help="All weeks, or the lightest, middle or busiest 10 sample weeks.")
+s = summary[summary["Band"] == band]
+pct_list = sorted(s["Reduction %"].unique().tolist())
+alld = s[s["Depot"] == "All depots"]
+
+# Overview: every option side by side
+st.subheader("The options, all depots")
+over = alld.pivot_table(index="Mode", columns="Reduction %", values="Vehicles saved mean").reindex(
+    [m for m in MODES if m in set(alld["Mode"])])
+over.columns = [f"{c}% less volume" for c in over.columns]
+st.markdown("**Vehicles saved per week** (average over the sample weeks)")
+lib.grouped_bars(over.T.rename_axis("Reduction"))
+
+pct = c2.segmented_control("Reduction", pct_list, default=pct_list[0], key="vol_pct",
+                           format_func=lambda p: f"{p}%") or pct_list[0]
+t = alld[alld["Reduction %"] == pct].set_index("Mode").reindex([m for m in MODES if m in set(alld["Mode"])])
+base_veh = t["Baseline vehicles per week"].iloc[0] if len(t) else None
+st.subheader(f"{pct}% less volume")
+if base_veh:
+    st.caption(f"Today's plan at full volume: {base_veh:,.1f} vehicles and "
+               f"{t['Baseline route km per week'].iloc[0]:,.0f} route km per week.")
+cols = st.columns(len(t))
+for col, (mode, r) in zip(cols, t.iterrows()):
+    col.metric(mode, f"{r['Vehicles saved mean']:,.1f} fewer",
+               f"{r['Route km change % mean']:+.1f}% route km" if pd.notna(r["Route km change % mean"]) else None,
+               delta_color="off", help=MODE_HELP.get(mode))
+table = pd.DataFrame({
+    "Way": t.index,
+    "Vehicles per week": t["Planned vehicles mean"].round(1).values,
+    "Vehicles saved": t["Vehicles saved mean"].round(1).values,
+    "Saved range (seeds)": [f"{a:.1f} to {b:.1f}" if n > 1 else "" for a, b, n in
+                            zip(t["Vehicles saved min"], t["Vehicles saved max"], t["Seeds"])],
+    "Route km change %": t["Route km change % mean"].round(1).values,
+    "Weight removed %": t["Actual KG removed % mean"].round(1).values,
+    "Vehicles over fleet cap": t["Vehicles over fleet cap mean"].round(1).values,
+    "Pallet network kg": t["Pallet network KG (plan areas, by own depot) mean"].round(0).values,
+})
+st.dataframe(table, hide_index=True, use_container_width=True)
+
+mode = st.segmented_control("By depot for", list(t.index), default=list(t.index)[0], key="vol_mode") \
+    or list(t.index)[0]
+d = s[(s["Reduction %"] == pct) & (s["Mode"] == mode) & (s["Depot"] != "All depots")]
+st.dataframe(pd.DataFrame({
+    "Depot": d["Depot"].values,
+    "Vehicles per week before": d["Baseline vehicles per week"].round(1).values,
+    "Vehicles per week": d["Planned vehicles mean"].round(1).values,
+    "Vehicles saved": d["Vehicles saved mean"].round(1).values,
+    "Route km change %": d["Route km change % mean"].round(1).values,
+    "Weight removed %": d["Actual KG removed % mean"].round(1).values,
+}), hide_index=True, use_container_width=True)
+
+# Customer report and order file for the chosen option
+reports = sheets.get("Reports")
+checks = sheets.get("Checks")
+c1, c2 = st.columns(2)
+rep_file = None
+if reports is not None and not reports.empty:
+    r = reports[(reports["Mode"] == mode) & (reports["Reduction %"] == pct)]
+    if not r.empty and (folder / str(r["Report"].iloc[0])).is_file():
+        rep_file = folder / str(r["Report"].iloc[0])
+order_file = None
+if checks is not None and "File" in checks:
+    f = checks[(checks["Section"] == "Order file export") & (checks["Mode"] == mode)
+               & (checks["Reduction %"] == pct)]["File"].dropna()
+    if not f.empty:
+        cand = lib.env_folder("V_ORDERS_DIR", lib.data_dir("volume_reduction")) / str(f.iloc[0])
+        order_file = cand if cand.is_file() else None
+with c1:
+    if order_file:
+        st.markdown(f"Orders file for this option: `{order_file.name}`")
+        if st.button("Rerun the whole plan on it (Run page)", disabled=running):
+            st.session_state["job_kind"] = "reduced"
+            st.session_state["reduced_file"] = order_file
+            st.switch_page("ui/run_page.py")
+with c2:
+    if rep_file:
+        st.download_button("Download its customer report", rep_file.read_bytes(), file_name=rep_file.name,
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+if rep_file:
+    with st.expander(f"Customer report at {pct}% less volume, {mode.lower()}"):
+        blocks = lib.read_report(str(rep_file), lib.mtime(rep_file)).get("Customer summary", [])
+        lib.show_blocks(blocks)
+
+with st.expander("Checks and notes"):
+    if checks is not None:
+        st.dataframe(checks, hide_index=True, use_container_width=True)
+    if "Notes" in sheets:
+        st.dataframe(sheets["Notes"], hide_index=True, use_container_width=True)
+c1, c2 = st.columns(2)
+with c1:
+    lib.export_button(folder, key="vol_zip")
+if c2.button("Open scenario folder", use_container_width=True):
+    lib.open_folder(folder)

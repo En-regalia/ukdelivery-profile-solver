@@ -43,9 +43,37 @@ def data_dir(name):
     return ROOT / "data" / name
 
 
+PATH_KEYS = ["CONSOLIDATED_PATH", "DEPOT_PATH", "DEPOT_INFO_PATH", "DEPOT_OUT", "DEPOT_ASSIGNED", "MATRIX_OUT",
+             "MATRIX_CURRENT", "RUN_OUTPUT_DIR", "R_OUTPUT_DIR", "A_OUTPUT_DIR", "S_OUTPUT_DIR", "P_OUTPUT_DIR",
+             "V_ORDERS_DIR", "ONSUD_DIR", "MAP_IMAGE_PATH", "KEYWORD_PATH", "SETTINGS_PATH"]
+# Folders that are made when a job first writes to them: missing is fine if the parent folder exists
+MADE_BY_RUNS = {"RUN_OUTPUT_DIR", "R_OUTPUT_DIR", "A_OUTPUT_DIR", "S_OUTPUT_DIR", "P_OUTPUT_DIR", "DEPOT_OUT",
+                "DEPOT_ASSIGNED", "MATRIX_OUT", "V_ORDERS_DIR"}
+
+
+def stale_paths():
+    """(.env key, path) for every path in .env that does not exist on this computer (for example one
+    still pointing at the old Python_project folder)."""
+    e, out = env(), []
+    for k in PATH_KEYS:
+        v = e.get(k, "")
+        if not v or Path(v).exists():
+            continue
+        if k in MADE_BY_RUNS and Path(v).parent.exists():
+            continue
+        out.append((k, v))
+    return out
+
+
+def env_folder(key, default):
+    """A folder from .env, or default when it is not set or does not exist (old Python_project paths)."""
+    p = env_dir(key)
+    return p if p and p.exists() else default
+
+
 def volume_files():
     """Reduced order files (V_ORDERS_DIR, else data/volume_reduction), newest first; removed/ left out."""
-    folder = env_dir("V_ORDERS_DIR") or data_dir("volume_reduction")
+    folder = env_folder("V_ORDERS_DIR", data_dir("volume_reduction"))
     if not folder.is_dir():
         return folder, []
     files = [f for f in folder.glob("*.csv") if f.is_file() and not f.name.startswith(("~$", "."))]
@@ -256,6 +284,38 @@ def output_folder_from_log(text):
     return None
 
 
+@st.fragment(run_every=2)
+def live_log():
+    job = current_job()
+    if not job:
+        st.caption("No job started yet in this session of the app.")
+        return
+    text = read_log(job["log"])
+    code = job["code"]
+    started = f"{job['title']}, started {job['started']:%H:%M:%S}"
+    if code is None:
+        st.info(f"Running: {started}")
+    elif code == 0:
+        st.success(f"Finished: {started}")
+    else:
+        st.error(f"Stopped with an error: {started}. The reason is at the end of the log.")
+    st.code(text or "(starting...)", language=None, height=460)
+    st.caption(f"Full log: {job['log']}")
+    folder = output_folder_from_log(text)
+    if code == 0 and folder and Path(folder).is_dir():
+        c1, c2 = st.columns([1, 1])
+        if c1.button("Show results", key="show_results"):
+            st.session_state["run_folder"] = str(Path(folder))
+            find_runs.clear()
+            st.switch_page("ui/volume_page.py" if job["args"][0] == "scenario" else "ui/results_page.py")
+        if c2.button("Open output folder", key="open_out"):
+            open_folder(folder)
+    if code is not None and st.session_state.get("_was_running"):
+        st.session_state["_was_running"] = False
+        st.rerun()                     # full page refresh: buttons enabled again
+    st.session_state["_was_running"] = code is None
+
+
 # ---- Workbooks ----------------------------------------------------------------------------
 def fmt_value(v, number_format):
     """A cell value formatted as Excel shows it (the formats customer_report.py uses)."""
@@ -356,6 +416,25 @@ def show_blocks(blocks, skip_titles=False):
             if b[1]:
                 st.markdown(f"**{b[1]}**")
             st.dataframe(b[2], hide_index=True, use_container_width=True)
+
+
+def grouped_bars(wide, height=280, colours=None, y_title=""):
+    """Grouped bar chart that keeps the row order of `wide` (index = categories, e.g. Monday to Friday;
+    columns = series, e.g. Before / After). st.bar_chart sorts categories alphabetically, so not used."""
+    import altair as alt
+    cat = wide.index.name or "Category"
+    series = list(wide.columns)
+    long = wide.reset_index(names=cat).melt(id_vars=cat, var_name="Series", value_name="Value")
+    colour = alt.Color("Series:N", sort=series, title=None, legend=alt.Legend(orient="top"),
+                       scale=alt.Scale(domain=series, range=colours) if colours else alt.Undefined)
+    chart = alt.Chart(long).mark_bar().encode(
+        x=alt.X(f"{cat}:N", sort=list(wide.index), title=None, axis=alt.Axis(labelAngle=0)),
+        xOffset=alt.XOffset("Series:N", sort=series),
+        y=alt.Y("Value:Q", title=y_title),
+        color=colour,
+        tooltip=[alt.Tooltip(f"{cat}:N"), alt.Tooltip("Series:N"), alt.Tooltip("Value:Q", format=",.1f")],
+    ).properties(height=height)
+    st.altair_chart(chart, use_container_width=True)
 
 
 # ---- Day maps -----------------------------------------------------------------------------

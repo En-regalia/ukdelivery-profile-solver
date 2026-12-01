@@ -30,8 +30,8 @@ st.title("Delivery plan: before and after")
 st.caption(f"{row['Type']} {row['Run']}" + (f", {row['Data']}" if row["Data"] else "")
            + (f", run {info['Run']}" if info.get("Run") else ""))
 
-tab_sum, tab_day, tab_cov, tab_ex, tab_detail, tab_export = st.tabs(
-    ["Summary", "Day maps", "Postcode areas by depot", "Example routes", "Detail", "Export"])
+tab_sum, tab_day, tab_cov, tab_run, tab_ex, tab_detail, tab_export = st.tabs(
+    ["Summary", "Day maps", "Postcode areas by depot", "Day pattern maps", "Example routes", "Detail", "Export"])
 
 
 # ---- Summary: the customer report's front sheets ------------------------------------------------
@@ -46,7 +46,8 @@ def by_depot_chart(raw):
         d = raw[["Depot", b, a]].rename(columns={b: "Before", a: "After"}).set_index("Depot")
         d = d.apply(pd.to_numeric, errors="coerce").fillna(0)
         col.markdown(f"**{label}**")
-        col.bar_chart(d, stack=False, color=["#9aa5b1", "#1f5fa8"], height=260)
+        with col:
+            lib.grouped_bars(d, height=260, colours=["#9aa5b1", "#1f5fa8"])
 
 
 with tab_sum:
@@ -195,6 +196,26 @@ with tab_cov:
                                     "kg per day", "Rule", "Flag"] if c in moved.columns]
                 st.dataframe(moved[cols], hide_index=True, use_container_width=True)
             st.caption(f"From {book.name}")
+
+
+# ---- Day pattern maps: the anneal and sweep maps (one row of five weekday maps per depot) --------
+with tab_run:
+    found = {}
+    for stage in ("Sweep", "Anneal"):
+        pngs = sorted(f for f in folder.rglob("Maps_*.png") if (stage == "Sweep") == ("_Sweep_" in f.name))
+        if pngs:
+            found[stage] = pngs
+    if not found:
+        st.info("No anneal or sweep maps in this run folder ([anneal] make_maps / [sweep] make_maps).")
+    else:
+        stage = st.segmented_control("Plan", list(found), default=list(found)[0], key="rm_stage",
+                                     help="Sweep is the plan the planning estimate used by default.")
+        stage = stage or list(found)[0]
+        st.caption("Each depot's postcode areas by weekday under the new day pattern; dot size = weight.")
+        for f in found[stage]:
+            depot = f.stem.replace("Maps_", "").replace("_Sweep", "").rsplit("_", 2)[0].replace("_", " ")
+            st.markdown(f"**{depot}**")
+            st.image(str(f), use_container_width=True)
 
 
 # ---- Example routes -------------------------------------------------------------------------

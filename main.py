@@ -8,6 +8,7 @@ With options, nothing is asked while the job runs (the app starts jobs this way)
     python main.py full --matrix built [--skip-assignment] [--plan-source sweep]
     python main.py reduced data/volume_reduction/20Rand_11-30_14-05.csv [--baseline <run folder>] [--out <folder>]
     python main.py consolidate [--raw <file in data/raw>]
+    python main.py scenario --plan <run folder>/Sweep [--matrix built] [--pcts 10,15,20]
 
 Every script lives in common/, steps/ or tools/. Starting from here puts the project root on the
 import path, so `import settings`, `common.matrix_common` and `steps.planning_estimate` all resolve.
@@ -35,6 +36,12 @@ def reduced_run(argv=()):
     # reduced_run.py reads its own arguments; with none it asks for the orders file
     sys.argv = [str(ROOT / "steps" / "reduced_run.py"), *argv]
     runpy.run_path(str(ROOT / "steps" / "reduced_run.py"), run_name="__main__")
+
+
+def scenario_reduction(argv=()):
+    # scenario_reduction.py reads its own arguments (--plan, --matrix, --pcts ...) and asks nothing
+    sys.argv = [str(ROOT / "steps" / "scenario_reduction.py"), *argv]
+    runpy.run_path(str(ROOT / "steps" / "scenario_reduction.py"), run_name="__main__")
 
 
 def consolidate_raw():
@@ -82,6 +89,12 @@ def parse_args(argv):
     r.add_argument("--baseline", help="full-volume run folder or Example_weeks_*.xlsx to compare against")
     r.add_argument("--out", help="output folder (default R_OUTPUT_DIR/Run_<MM-DD_HH-MM>)")
     r.add_argument("--plan-source", choices=["sweep", "anneal"], default="sweep")
+    s = sub.add_parser("scenario", help="volume reduction scenarios (scenario_reduction.py)")
+    s.add_argument("--plan", required=True, help="plan folder of a run (its Sweep or Anneal folder) or one plan file")
+    s.add_argument("--matrix", default="built", help='"built", "current" or a path: the one that run used')
+    s.add_argument("--pcts", default="10,15,20", help="reductions in percent, comma separated")
+    s.add_argument("--seeds", default="20", help="random-orders seeds")
+    s.add_argument("--out", help="output folder (default R_OUTPUT_DIR)")
     c = sub.add_parser("consolidate", help="consolidate the raw export in data/raw")
     c.add_argument("--raw", help="raw file name in data/raw (or a full path); default: the only one there")
     return p.parse_args(argv)
@@ -101,6 +114,10 @@ def run_with_options(argv):
         os.environ["PLAN_SOURCE"] = a.plan_source
         extra = [a.orders] + (["--baseline", a.baseline] if a.baseline else []) + (["--out", a.out] if a.out else [])
         job, args = reduced_run, (extra,)
+    elif a.job == "scenario":
+        extra = ["--plan", a.plan, "--matrix", a.matrix, "--pcts", a.pcts, "--seeds", a.seeds] + \
+                (["--out", a.out] if a.out else [])
+        job, args = scenario_reduction, (extra,)
     else:
         if a.raw:
             os.environ["RAW_FILE"] = a.raw

@@ -62,7 +62,7 @@ st.subheader("By weekday")
 measure = st.segmented_control("Measure", by_day["Measure"].unique().tolist(), default="KG", key="cmp_measure")
 d = by_day[(by_day["Depot"] == pick) & (by_day["Measure"] == (measure or "KG"))]
 chart = d.set_index("Day")[["Baseline", "Compared"]].reindex(lib.DAYS)
-st.bar_chart(chart, stack=False, color=["#9aa5b1", "#1f5fa8"], height=280)
+lib.grouped_bars(chart.rename_axis("Day").fillna(0), colours=["#9aa5b1", "#1f5fa8"])
 st.dataframe(d.drop(columns=["Depot", "Measure"]), hide_index=True, use_container_width=True)
 
 st.divider()

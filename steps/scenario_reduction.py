@@ -308,6 +308,8 @@ def main(argv=None):
     started = time.time()
 
     orders = pe.load_orders(orders_path)
+    # whole-number weights read as integers; as floats, the 0% check compares like with like
+    orders[["kg", "pal"]] = orders[["kg", "pal"]].astype(float)
     plans = pe.load_plan(args.plan)
     coords, depot_xy = pe.load_grid_refs()
     picks = pe.pick_weeks(orders)

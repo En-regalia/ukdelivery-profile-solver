@@ -11,7 +11,7 @@ job = lib.current_job()
 running = lib.job_running()
 
 JOBS = {"full": "Full run", "reduced": "Reduced run", "consolidate": "Consolidate raw data"}
-kind = st.radio("Job", list(JOBS), format_func=JOBS.get, horizontal=True, disabled=running)
+kind = st.radio("Job", list(JOBS), format_func=JOBS.get, horizontal=True, disabled=running, key="job_kind")
 e = lib.env()
 args, ready = None, True
 
@@ -58,7 +58,10 @@ elif kind == "reduced":
         st.error(f"No reduced order files in {folder}. Make them with steps/scenario_reduction.py.")
         ready = False
     else:
-        orders = st.selectbox("Reduced orders file", files, format_func=lib.file_label, disabled=running)
+        if st.session_state.get("reduced_file") not in files:
+            st.session_state.pop("reduced_file", None)
+        orders = st.selectbox("Reduced orders file", files, format_func=lib.file_label, disabled=running,
+                              key="reduced_file")
         runs = lib.find_runs()
         base = runs[(runs["Results"] == "Yes") & (runs["Type"] != "Reduced run")]
         options = [""] + base["Folder"].tolist()
@@ -97,37 +100,5 @@ if running:
     st.caption("Only one job runs at a time. You can leave this page; the job keeps running.")
 
 
-@st.fragment(run_every=2)
-def live_log():
-    job = lib.current_job()
-    if not job:
-        st.caption("No job started yet in this session of the app.")
-        return
-    text = lib.read_log(job["log"])
-    code = job["code"]
-    started = f"{job['title']}, started {job['started']:%H:%M:%S}"
-    if code is None:
-        st.info(f"Running: {started}")
-    elif code == 0:
-        st.success(f"Finished: {started}")
-    else:
-        st.error(f"Stopped with an error: {started}. The reason is at the end of the log.")
-    st.code(text or "(starting...)", language=None, height=460)
-    st.caption(f"Full log: {job['log']}")
-    folder = lib.output_folder_from_log(text)
-    if code == 0 and folder and Path(folder).is_dir():
-        c1, c2 = st.columns([1, 1])
-        if c1.button("Show results", key="show_results"):
-            st.session_state["run_folder"] = str(Path(folder))
-            lib.find_runs.clear()
-            st.switch_page("ui/results_page.py")
-        if c2.button("Open output folder", key="open_out"):
-            lib.open_folder(folder)
-    if code is not None and st.session_state.get("_was_running"):
-        st.session_state["_was_running"] = False
-        st.rerun()                     # full page refresh: buttons enabled again
-    st.session_state["_was_running"] = code is None
-
-
 st.divider()
-live_log()
+lib.live_log()
