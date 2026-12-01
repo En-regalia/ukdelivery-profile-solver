@@ -68,7 +68,7 @@ with tab_env:
     e = lib.env()
     keys = ["CONSOLIDATED_PATH", "DEPOT_PATH", "DEPOT_INFO_PATH", "DEPOT_OUT", "MATRIX_OUT",
             "MATRIX_CURRENT", "RUN_OUTPUT_DIR", "R_OUTPUT_DIR", "A_OUTPUT_DIR", "S_OUTPUT_DIR", "P_OUTPUT_DIR",
-            "V_ORDERS_DIR", "ONSUD_DIR", "MAP_IMAGE_PATH", "SETTINGS_PATH"]
+            "V_ORDERS_DIR", "ONSUD_DIR", "MAP_IMAGE_PATH", "SETTINGS_PATH", "PALLET_MATRIX_PATH"]
     rows = []
     for k in keys:
         v = e.get(k, "")

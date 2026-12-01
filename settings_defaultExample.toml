@@ -361,7 +361,16 @@ vehicle_share = 0.70
 
 # Orders that do not fit the fleet: pallet network cost per pallet, against the cost of running one
 # extra vehicle for a day. Shown per depot as extra vehicles or pallet network, and the cheaper of the two.
-pallet_rate = 70
+pallet_rate = 70            # flat rate per pallet: only for postcodes not in the charging matrix (or no matrix)
+# Pallet network charging matrix: data/pallet_network/pallet_network_matrix.csv, or PALLET_MATRIX_PATH in .env.
+# Columns Zone, Postcode, Economy Quarter/Half/Full, Next Day Quarter/Half/Full. Price per pallet; an order's
+# pallets are rounded up and sized by weight per pallet (quarter up to 250 kg, half up to 500 kg, else full).
+pallet_service = "Economy"  # "Economy" or "Next Day"
+# Which orders go to the pallet network when a depot's trucks are full:
+#   "cost"           keep the orders that cost most on the network per share of a truck; send the cheapest
+#   "smallest_first" place the smallest orders again first, so the largest go (the old rule)
+# The report compares the two (Detail - Cost). Read by: planning_estimate.py, customer_report.py
+overflow_rule = "cost"
 extra_vehicle_day = 550
 
 # Bank holidays in the budget year, not counted as working days (yyyy-mm-dd).

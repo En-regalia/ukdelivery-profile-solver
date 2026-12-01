@@ -58,6 +58,7 @@ depot legs; Stop km is stop-to-stop only. Km columns are added to Weeks, Routes
 and Summary, and the Route detail sheet lists every stop. Totals only in the
 route summary; no route order sheet beyond that detail.
 """
+import copy
 import os
 import random
 from datetime import datetime
@@ -69,6 +70,7 @@ import pandas as pd
 import sys, pathlib  # noqa: E401
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))   # project root: common/, steps/, settings.py
 from common.matrix_common import AREA, DAYS, map_days
+from common import pallet_network
 from common.routing import DEPOT_KEY, load_grid_refs, route_legs, sum_route_km, vehicle_route
 from common.maps_common import MAP_DPI, load_uk_outline
 from common import postcodes
@@ -130,6 +132,9 @@ VEHICLE_NAME = SETTINGS["data"].get("vehicle_column", "vehicleName")
 PALLET_VEHICLE = SETTINGS["data"].get("pallet_network_vehicle", "Pallet Network Vehicle")
 # Actual (before) figures: real routes by route ID from the orders file in CONSOLIDATED_PATH
 # (the file build_matrix reads), Cancelled dropped. Not set: the planning orders are used.
+OVERFLOW_RULE = str(SETTINGS.get("cost", {}).get("overflow_rule", "cost")).strip().lower()
+if OVERFLOW_RULE not in ("cost", "smallest_first"):
+    raise SystemExit(f'[cost] overflow_rule must be "cost" or "smallest_first", not {OVERFLOW_RULE!r}')
 EXTRA_TRUCKS_MAX = SETTINGS["report"].get("max_extra_vehicles", 3)   # extra 18t trucks tried on a day with fleet overflow
 DEPOT_CODES = TEAM_CODES  # team code -> depot, settings.toml [depots.team_codes]
 PALLET = "Pallet network"
@@ -651,14 +656,33 @@ def consolidate_trucks(trucks, coords, route_km, cap, lim26, limit=None):
     return trucks
 
 
-def fit_fleet(trucks, fleet, route_km, cap):
+def network_cost(item):
+    """Pallet network charge of one order item (stop, kg, pal), from the charging matrix."""
+    return pallet_network.order_cost(area_of(item[0]), item[1], item[2])
+
+
+def space(item, vtype):
+    """Share of an empty truck of vtype the order takes (the larger of its kg and pallet shares)."""
+    spec = VEHICLE_TYPES[vtype]
+    return max(item[1] / spec["kg"], item[2] / spec["pallets"], 1e-6)
+
+
+def fit_fleet(trucks, fleet, route_km, cap, rule=None):
     """Trim trucks to the fleet. Returns (kept trucks, fleet overflow as (area, kg, pal) tuples).
 
     26t trucks over the 26t fleet are dropped first, then 18t trucks over the 18t fleet.
     A dropped truck's orders go into the kept trucks where they fit within the cap (an 18t
-    kept truck may be upgraded only if the 26t fleet has room). The truck with the fewest
-    orders is dropped first. Orders that still cannot be placed are the fleet overflow.
+    kept truck may be upgraded only if the 26t fleet has room). Orders that still cannot be
+    placed are the fleet overflow (pallet network).
+
+    rule ([cost] overflow_rule):
+    "smallest_first": the truck with the fewest orders is dropped; its orders are placed again
+        smallest first, so the largest are the ones left over.
+    "cost": the truck whose orders cost least on the pallet network is dropped; its orders are
+        placed again by pallet network charge per share of a truck, highest first, so the orders
+        left over are the cheapest to send for the truck space they take.
     """
+    rule = rule or OVERFLOW_RULE
     lim8, lim26 = fleet["HGV"], fleet["26t"]
     kept = list(trucks)
     overflow = []
@@ -668,9 +692,14 @@ def fit_fleet(trucks, fleet, route_km, cap):
 
     def drop_one(vtype):
         cands = [v for v in kept if v["type"] == vtype]
-        dropped = min(cands, key=lambda v: (len(v["items"]), v["kg"]))
+        if rule == "cost":
+            dropped = min(cands, key=lambda v: (sum(network_cost(it) for it in v["items"]), len(v["items"])))
+            order = sorted(dropped["items"], key=lambda it: -network_cost(it) / space(it, vtype))
+        else:
+            dropped = min(cands, key=lambda v: (len(v["items"]), v["kg"]))
+            order = sorted(dropped["items"], key=lambda it: (it[1], it[2]))
         kept[:] = [v for v in kept if v is not dropped]
-        for item in sorted(dropped["items"], key=lambda it: (it[1], it[2])):
+        for item in order:
             area, kg, pal = item
             best = None
             for dst in kept:
@@ -760,6 +789,9 @@ def pack_at(orders, coords, route_km, caps, fleet, limit):
 
     trucks = consolidate_trucks(hgv + heavy, coords, route_km, caps["HGV"], fleet["26t"], limit)
     over = over_fleet(trucks, fleet)
+    alt_rule = "smallest_first" if OVERFLOW_RULE == "cost" else "cost"
+    alt_over = (fit_fleet(copy.deepcopy(trucks), fleet, route_km, caps["HGV"], alt_rule)[1]
+                if over else [])        # the other rule on the same trucks, for the comparison only
     trucks, fleet_over = fit_fleet(trucks, fleet, route_km, caps["HGV"])
     vans = consolidate(van_loads, coords, route_km, caps, limit)
 
@@ -768,6 +800,9 @@ def pack_at(orders, coords, route_km, caps, fleet, limit):
             + [("fleet", a, k, p) for a, k, p in fleet_over])
     overflow = pd.DataFrame(rows, columns=["Reason", "area", "kg", "pal"])
     overflow["area"] = overflow["area"].map(area_of)    # report overflow by district
+    overflow["cost"] = [pallet_network.order_cost(a, k, p) for a, k, p in
+                        zip(overflow["area"], overflow["kg"], overflow["pal"])]
+    overflow.attrs["alt_fleet_cost"] = sum(network_cost(it) for it in alt_over) if over else None
     return vans + trucks, overflow, over
 
 
@@ -839,7 +874,7 @@ def area_depots(plans):
 
 
 def empty_pack():
-    return [], pd.DataFrame(columns=["Reason", "area", "kg", "pal"]), MAX_ADDED_KM, False
+    return [], pd.DataFrame(columns=["Reason", "area", "kg", "pal", "cost"]), MAX_ADDED_KM, False
 
 
 _NOTED = set()   # depots with no plan already reported
@@ -975,6 +1010,11 @@ def simulate(label, wk, wo, plans, coords, depot_xy, extra_check=False):
             rc_a_n, rc_a_kg, fl_a_n, fl_a_kg = overflow_counts(over_a)
             fl_a_pal = round(over_a.loc[over_a["Reason"] == "fleet", "pal"].sum(), 1)
             rc_a_pal = round(over_a.loc[over_a["Reason"] != "fleet", "pal"].sum(), 1)
+            fl_a_cost = round(over_a.loc[over_a["Reason"] == "fleet", "cost"].sum(), 2) if len(over_a) else 0.0
+            rc_a_cost = round(over_a.loc[over_a["Reason"] != "fleet", "cost"].sum(), 2) if len(over_a) else 0.0
+            alt = over_a.attrs.get("alt_fleet_cost")
+            pn_cost = round(sum(pallet_network.order_cost(a, k, p_) for a, k, p_ in
+                                zip(pallet["area"], pallet["kg"], pallet["pal"])), 2)
             extra = (extra_trucks_needed(after, coords, depot_xy[depot], caps, fleet)
                      if extra_check and fl_a_n else None)
 
@@ -1008,6 +1048,10 @@ def simulate(label, wk, wo, plans, coords, depot_xy, extra_check=False):
                 "Over fleet after KG": fl_a_kg,
                 "Over fleet after pallets": fl_a_pal,
                 "Over route cap after pallets": rc_a_pal,
+                "Pallet network cost": pn_cost,                 # areas in no plan (charging matrix)
+                "Over fleet after cost": fl_a_cost,
+                "Over route cap after cost": rc_a_cost,
+                "Over fleet after cost, other rule": round(alt, 2) if alt is not None else fl_a_cost,
                 "Extra trucks needed after": extra,
                 "KG after": round(after["kg"].sum()),
                 "Pallets after": round(after["pal"].sum(), 1),
@@ -1020,7 +1064,8 @@ def simulate(label, wk, wo, plans, coords, depot_xy, extra_check=False):
             for _, r in over_a.iterrows():
                 out["Overflow"].append({"Week": label, "Depot": depot, "Day": day, "Area": r["area"],
                                         "Reason": r["Reason"], "KG": round(r["kg"]),
-                                        "Pallets": round(r["pal"], 1)})
+                                        "Pallets": round(r["pal"], 1),
+                                        "Pallet network cost": round(r["cost"], 2)})
 
         out["Checks"].append({"Week": label, "Week ID": wk, "Depot": depot,
                               "Simulated KG": round(own["kg"].sum()),

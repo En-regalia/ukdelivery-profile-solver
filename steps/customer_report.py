@@ -38,6 +38,7 @@ from openpyxl.utils import get_column_letter
 import sys, pathlib  # noqa: E401
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))   # project root: common/, steps/, settings.py
 from common.matrix_common import DAYS
+from common import pallet_network
 from settings import (SETTINGS, SETTINGS_PATH, CLOSING_DEPOTS, LOCKED_DEPOTS,
                       fleet_caps, is_active)
 
@@ -275,7 +276,8 @@ def extra_vehicle_table(D, days):
         pal = short["Over fleet after pallets"].fillna(0)
         extra = short["Extra trucks needed after"]
         cleared = extra.notna()
-        cost_pal = pal * PALLET_RATE
+        cost_pal = (short["Over fleet after cost"].fillna(0) if "Over fleet after cost" in short
+                    else pal * PALLET_RATE)            # charging matrix, else the flat rate
         cost_veh = extra.fillna(0) * VEHICLE_DAY
         veh_cheaper = cleared & (cost_veh < cost_pal)
         best = np.where(veh_cheaper, cost_veh, cost_pal)
@@ -306,6 +308,34 @@ def extra_vehicle_table(D, days):
 
 
 EXTRA_MAX = R.get("max_extra_vehicles", 3)
+OVERFLOW_RULE = str(C.get("overflow_rule", "cost")).strip().lower()
+PN_NOTE = "charging matrix by postcode and pallet size, else the flat [cost] pallet_rate"
+
+
+def overflow_rule_table(D):
+    """Per active depot: pallet network cost of the fleet overflow under the rule in use and the other rule."""
+    need = {"Over fleet after cost", "Over fleet after cost, other rule"}
+    if D.empty or not need <= set(D.columns):
+        return pd.DataFrame()
+    other = "smallest_first" if OVERFLOW_RULE == "cost" else "cost"
+    cur = C.get("currency", "£")
+    rows = []
+    for depot in sorted(D["Depot"].unique()):
+        if not is_active(depot):
+            continue
+        d = D[D["Depot"] == depot]
+        a, b = d["Over fleet after cost"].sum(), d["Over fleet after cost, other rule"].sum()
+        if not a and not b:
+            continue
+        weeks = max(d["Week"].nunique(), 1)
+        rows.append({"Depot": depot, f"Rule '{OVERFLOW_RULE}', in use ({cur})": round(a),
+                     f"Rule '{other}' ({cur})": round(b), f"Difference ({cur})": round(a - b),
+                     f"Difference per week ({cur})": round((a - b) / weeks)})
+    if rows:
+        t = pd.DataFrame(rows)
+        tot = {c: t[c].sum() for c in t.columns if c != "Depot"}
+        rows.append({"Depot": ALL, **tot})
+    return pd.DataFrame(rows)
 
 
 def extra_summary(row, n_days, n_weeks):
@@ -710,7 +740,7 @@ def monthly_view(V, D, O, weeks, actual, pn_before, depot=None):
     and a cost per km (the rest / all depots' km before); cost = routes x cost per route + km x cost per km.
     For all depots that is the budget before and budget x (vehicle_share x routes ratio + rest x km ratio)
     after, as on Detail - Cost; for one depot (depot=...) it shares the budget by its routes and km.
-    Pallet network cost = pallets x [cost] pallet_rate. Pallet network orders count at their own depot.
+    Pallet network cost = each order's charge (common/pallet_network.py). Pallet network orders count at their own depot.
     Pallet network after = orders whose area is in no plan or that did not fit the fleet or the route cap.
     Returns ([before, after, change] DataFrames with Measure, Jan..Dec, Total), notes."""
     dates = sample_dates(weeks)
@@ -744,6 +774,15 @@ def monthly_view(V, D, O, weeks, actual, pn_before, depot=None):
         pb = pb[pb["depot"] == depot] if pb is not None and len(pb) else pb
     vs = C.get("vehicle_share", 0.7)
     months = [m for m in range(1, 13) if sample_days.get(m)]
+
+    def charge(df):
+        """Pallet network charge per order row (charging matrix by district and pallet size)."""
+        return pd.Series([pallet_network.order_cost(a, k, p_) for a, k, p_ in zip(df["area"], df["kg"], df["pal"])],
+                         index=df.index, dtype=float) if len(df) else pd.Series(dtype=float)
+    po = po.assign(_cost=charge(po))
+    if pb is not None:
+        pb = pb.assign(_cost=charge(pb))
+    has_cost_cols = {"Over fleet after cost", "Over route cap after cost"} <= set(d.columns)
     raw = {"Before": {}, "After": {}}
     for m in months:
         scale = working_days(year, m) / sample_days[m]
@@ -752,7 +791,10 @@ def monthly_view(V, D, O, weeks, actual, pn_before, depot=None):
         for plan in raw:
             x = v[(v["Plan"] == plan) & (v["Month"] == m)]
             why = (np.nan, np.nan, np.nan)    # pallets by reason, after only
+            pn_cost = np.nan
             if plan == "After":
+                pn_cost = (pm["_cost"].sum() + dm["Over fleet after cost"].sum() + dm["Over route cap after cost"].sum()
+                           if has_cost_cols else np.nan)
                 why = (pm["pal"].sum(), dm["Over fleet after pallets"].sum(), dm["Over route cap after pallets"].sum())
                 pn = (len(pm) + dm["Over fleet after orders"].sum() + dm["Over route cap after orders"].sum(),
                       sum(why),
@@ -762,6 +804,7 @@ def monthly_view(V, D, O, weeks, actual, pn_before, depot=None):
             elif known_before:
                 bm = pb[pb["Month"] == m]
                 pn = (len(bm), bm["pal"].sum(), bm["kg"].sum())
+                pn_cost = bm["_cost"].sum()
             else:
                 pn = (dm["Over fleet before orders"].sum() + dm["Over route cap before orders"].sum(), np.nan,
                       dm["Over fleet before KG"].sum() + dm["Over route cap before KG"].sum())
@@ -769,7 +812,7 @@ def monthly_view(V, D, O, weeks, actual, pn_before, depot=None):
                  "Total KM": x["Route km"].sum(), "Pallet network deliveries": pn[0],
                  "Pallet network pallets": pn[1], "Pallet network KG": pn[2],
                  "  pallets: area in no plan": why[0], "  pallets: over the fleet": why[1],
-                 "  pallets: over route cap or too big": why[2]}
+                 "  pallets: over route cap or too big": why[2], "_pn_cost": pn_cost}
             raw[plan][m] = {k: val * scale for k, val in q.items()}
             raw[plan][m]["Sample days in the month"] = sample_days[m]
         budget = month_budget(year, m)
@@ -783,7 +826,9 @@ def monthly_view(V, D, O, weeks, actual, pn_before, depot=None):
     def costs(q):
         """Cost rows from the quantities (and Operating cost, if a budget is set)."""
         op = q.get("Operating cost", np.nan)
-        pn = q["Pallet network pallets"] * rate if rate else np.nan
+        pn = q.get("_pn_cost", np.nan)
+        if pd.isna(pn) and rate and pd.notna(q["Pallet network pallets"]):
+            pn = q["Pallet network pallets"] * rate             # no cost columns (older run): flat rate
 
         def div(x, y):
             return x / y if y and pd.notna(x) and pd.notna(y) else np.nan
@@ -805,6 +850,7 @@ def monthly_view(V, D, O, weeks, actual, pn_before, depot=None):
         tot = {k: (sum(data[m][k] for m in months) if months else np.nan) for k in QTY_ROWS}
         if months and all("Operating cost" in data[m] for m in months):
             tot["Operating cost"] = sum(data[m]["Operating cost"] for m in months)
+        tot["_pn_cost"] = sum(data[m].get("_pn_cost", np.nan) for m in months) if months else np.nan
         cols["Total"] = [tot[k] for k in QTY_ROWS] + list(costs(tot).values())
         tables[plan] = pd.DataFrame(cols, index=MONTH_ROWS).astype(float)
     tables["Change"] = tables["After"] - tables["Before"]
@@ -817,7 +863,6 @@ def monthly_view(V, D, O, weeks, actual, pn_before, depot=None):
                 t[calendar.month_abbr[m]] = "-"          # no sample day in that month
         out.append(t.rename(columns={"Total": total_name}).rename_axis("Measure").reset_index())
     missing = [calendar.month_name[m] for m in range(1, 13) if m not in months]
-    cur = C.get("currency", "£")
     has_cost = any(month_budget(year, m) for m in months)
     notes = [f"Only the {len(weeks)} sample weeks are planned. Each month is the sample days in it, scaled up to "
              f"that month's working days in {year} (working days / sample days with deliveries, so days missing from the orders file or bank holidays do not pull a month down). The figures are estimates for "
@@ -832,9 +877,7 @@ def monthly_view(V, D, O, weeks, actual, pn_before, depot=None):
              (f"Operating cost: before = the month's delivery budget ([cost] in settings.toml); after = that budget x "
               f"({vs:.0%} x routes ratio + {1 - vs:.0%} x km ratio). Cost per load = operating cost / routes."
               if has_cost else "No delivery budget in settings.toml [cost], so the operating cost rows are empty."),
-             (f"Pallet network cost = pallets x {cur}{rate:,.0f} per pallet ([cost] pallet_rate). All costs are "
-              "estimates, not quotes." if rate else "No pallet_rate in settings.toml [cost], so the pallet "
-              "network cost is empty.")]
+             pallet_network.describe() + ". All costs are estimates, not quotes."]
     if actual and not known_before:
         notes.append(f"Before pallet network is blank: the orders file has no {VEHICLE_COLUMN} column. So 'Total "
                      "cost' before is the vehicles only, and its change includes the whole pallet network cost after.")
@@ -935,8 +978,7 @@ def build(run_dir, stamp, band_of, vehicles, orders_sim, daily, orders_all, plan
                      "Pallet network kg per week after": round(a["pn_kg_week"]),
                      "Extra vehicles needed (after)": need,
                      "Sent to pallet network (fleet, sample)": sent,
-                     f"Cheaper: {C.get('currency', '£')}{PALLET_RATE:,.0f}/pallet or "
-                     f"{C.get('currency', '£')}{VEHICLE_DAY:,.0f}/truck-day": cheaper})
+                     f"Cheaper: pallet network or {C.get('currency', '£')}{VEHICLE_DAY:,.0f}/truck-day": cheaper})
     s.table(pd.DataFrame(drow), pct=("Change %", "Fill before", "Fill after"),
             num1=("Vehicles per day before", "Vehicles per day after",
                   "Drops per vehicle before", "Drops per vehicle after"),
@@ -956,8 +998,8 @@ def build(run_dir, stamp, band_of, vehicles, orders_sim, daily, orders_all, plan
         "Kilometres are straight-line distances, depot to each delivery postcode and back, worked out the same "
         "way before and after. Road distances are longer; use the figures to compare, not as mileage.",
         f"Extra vehicles: on days where orders did not fit the fleet, the day was planned again with up to "
-        f"{EXTRA_MAX} extra 18t trucks. Cost compares {C.get('currency', '£')}{PALLET_RATE:,.0f} per pallet on "
-        f"the pallet network against {C.get('currency', '£')}{VEHICLE_DAY:,.0f} per extra truck per day.",
+        f"{EXTRA_MAX} extra 18t trucks. Cost compares the pallet network charge (see Detail - Cost) "
+        f"against {C.get('currency', '£')}{VEHICLE_DAY:,.0f} per extra truck per day.",
         f"Fill is the higher of each vehicle's weight fill and pallet fill. Target {FILL_TARGET:.0%}.",
         f"A postcode area's usual days are the weekdays that carried at least {R['old_pattern_min_share']:.0%} "
         "of its weight across the order file.",
@@ -1077,8 +1119,8 @@ def build(run_dir, stamp, band_of, vehicles, orders_sim, daily, orders_all, plan
     cur = C.get("currency", "£")
     s.title("Extra vehicles or pallet network", size=11)
     s.text(f"Each day with orders left over was planned again with 1 to {EXTRA_MAX} extra 18t trucks; the fewest "
-           f"that carry everything is the extra trucks needed. Pallet network {cur}{PALLET_RATE:,.0f} per pallet; "
-           f"extra truck {cur}{VEHICLE_DAY:,.0f} per day ([cost] pallet_rate, extra_vehicle_day). Best mix takes the "
+           f"that carry everything is the extra trucks needed. Pallet network: its charge for those orders ({PN_NOTE}); "
+           f"extra truck {cur}{VEHICLE_DAY:,.0f} per day ([cost] extra_vehicle_day). Best mix takes the "
            f"cheaper on each day. A day {EXTRA_MAX} extra trucks do not clear is costed at the pallet network.",
            italic=True)
     s.text("Tight days: the trucks only fitted after stretching the added-km limit or merging trucks; nothing "
@@ -1107,8 +1149,17 @@ def build(run_dir, stamp, band_of, vehicles, orders_sim, daily, orders_all, plan
         s.table(extra[["Depot", "Days with orders left over", "Extra truck-days (sample)",
                        "Pallets to pallet network (fleet)", "Pallet network cost (£)", "Extra trucks cost (£)",
                        "Best mix cost (£)", "Best mix per week (£)"]],
-                heading=f"Orders that did not fit the fleet (after): {cur}{PALLET_RATE:,.0f} per pallet against "
+                heading=f"Orders that did not fit the fleet (after): pallet network charge against "
                         f"{cur}{VEHICLE_DAY:,.0f} per extra truck-day; see Detail - Fleet allocation")
+    rule_cmp = overflow_rule_table(D)
+    if not rule_cmp.empty:
+        s.text(f"Which orders go to the pallet network when a depot's trucks are full: [cost] overflow_rule = "
+               f"{OVERFLOW_RULE!r}. 'cost' keeps the orders that cost most on the network per share of a truck on "
+               "the trucks and sends the cheapest; 'smallest_first' places the smallest orders again first, so the "
+               "largest are sent. Both are worked out on the same days; the rule in use sets every other figure.",
+               italic=True)
+        s.table(rule_cmp, heading="Pallet network cost of orders over the fleet, by rule (after, sample weeks)")
+    s.text(pallet_network.describe(), italic=True)
     s.finish()
 
     s = Sheet(wb, "Detail - Step outputs", tab="808080")
