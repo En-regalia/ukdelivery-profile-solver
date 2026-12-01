@@ -837,6 +837,35 @@ def empty_pack():
 
 
 _NOTED = set()   # depots with no plan already reported
+_NO_PLAN_NOTED = set()   # (week, message) already printed (scenario runs simulate a week many times)
+
+
+def note_no_plan(label, rows):
+    """One line per week for orders whose postcode area is in no depot's plan (they go to the
+    pallet network): orders with a blank area column, and areas the plan does not cover, with
+    order counts and kg. Printed once per week and message."""
+    if rows.empty:
+        return
+    blank = rows["area"].fillna("").astype(str).str.strip() == ""
+    msgs = []
+    if blank.any():
+        b = rows[blank]
+        pcs = b["postcode"].fillna("").astype(str).str.strip() if "postcode" in b else pd.Series(dtype=str)
+        pcs = sorted({p for p in pcs if p})
+        msgs.append(f"{len(b):,} order{'s' if len(b) != 1 else ''} ({b['kg'].sum():,.0f} kg) with a blank postcode area in the orders "
+                    f"file, sent to the pallet network"
+                    + (f"; their postcodes: {', '.join(pcs[:5])}{' ...' if len(pcs) > 5 else ''}" if pcs
+                       else "; no postcode either"))
+    rest = rows[~blank]
+    if len(rest):
+        g = rest.groupby("area")["kg"].agg(["size", "sum"])
+        parts = [f"{a} ({int(n)} order{'s' if n != 1 else ''}, {kg:,.0f} kg)" for a, (n, kg) in g.iterrows()]
+        msgs.append(f"{len(g)} postcode areas in no depot's plan, {len(rest):,} orders sent to the pallet "
+                    f"network: {', '.join(parts[:10])}{' ...' if len(parts) > 10 else ''}")
+    for m in msgs:
+        if (label, m) not in _NO_PLAN_NOTED:
+            _NO_PLAN_NOTED.add((label, m))
+            print(f"{label}: {m}")
 
 
 def extra_trucks_needed(orders, coords, depot_xy, caps, fleet):
@@ -881,9 +910,7 @@ def simulate(label, wk, wo, plans, coords, depot_xy, extra_check=False):
                          f"  Plan depots: {sorted(plans) or 'none'}\n"
                          "Check the plan run folder and that the orders file's area column "
                          "(column AN) holds postcode districts in the same format as the plan.")
-    unmatched = sorted(set(weekday.loc[weekday["new_depot"] == PALLET, "area"]))
-    if unmatched:
-        print(f"{label}: {len(unmatched)} areas in no plan, sent to pallet network: {unmatched}")
+    note_no_plan(label, weekday[weekday["new_depot"] == PALLET])
     caches = {d: {} for d in plans}
     weekday["new_day"] = [
         PALLET if nd == PALLET else target_day(r, plans[nd][0], plans[nd][1], caches[nd])
