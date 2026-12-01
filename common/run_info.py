@@ -46,13 +46,31 @@ def consolidated_path(required=False):
     return Path(value) if value else None
 
 
+def depot_file():
+    """The depot assignment file (postcode area -> depot): DEPOT_OUT in .env, which assign_depot.py writes and
+    build_matrix.py reads. The old name DEPOT_ASSIGNED still works when DEPOT_OUT is not set. None if neither."""
+    value = env_path("DEPOT_OUT")
+    if not value and env_path("DEPOT_ASSIGNED"):
+        value = env_path("DEPOT_ASSIGNED")
+        if "DEPOT_ASSIGNED" not in _warned:
+            _warned.append("DEPOT_ASSIGNED")
+            print("Note: DEPOT_ASSIGNED in .env is now DEPOT_OUT (one name for the depot assignment file), "
+                  "please rename it.")
+    return Path(value) if value else None
+
+
 def pick_raw_file(folder=None):
     """The raw export in data/raw: the only .csv there, or the one the user picks from a numbered list.
     Stops with a clear message when there is none."""
     folder = Path(folder or ORDERS_DIR / "raw")
-    files = sorted((f for f in folder.glob("*") if f.is_file() and f.suffix.lower() in RAW_EXTS
-                    and not f.name.startswith(("~$", ".~lock", "."))),
-                   key=lambda f: f.stat().st_mtime, reverse=True)
+    preset = env_path("RAW_FILE")              # main.py consolidate --raw <file>, or the app: no prompt
+    if preset:
+        chosen = Path(preset) if Path(preset).is_absolute() else folder / preset
+        if not chosen.is_file():
+            raise SystemExit(f"Raw data file not found: {chosen}")
+        print(f"Raw data file: {chosen.name}")
+        return chosen
+    files = raw_files(folder)
     if not files:
         raise SystemExit(f"No raw data file found. Put the raw export (.csv) in:\n    {folder}")
     if len(files) == 1:
@@ -77,9 +95,24 @@ def pick_raw_file(folder=None):
         print("Not a number on the list, try again.")
 
 
+def raw_files(folder=None):
+    """The raw exports in data/raw, newest first (for the app's file list)."""
+    folder = Path(folder or ORDERS_DIR / "raw")
+    if not folder.is_dir():
+        return []
+    return sorted((f for f in folder.glob("*") if f.is_file() and f.suffix.lower() in RAW_EXTS
+                   and not f.name.startswith(("~$", ".~lock", "."))),
+                  key=lambda f: f.stat().st_mtime, reverse=True)
+
+
 def volume_orders_dir():
     """Folder for the reduced order files: V_ORDERS_DIR, else data/volume_reduction."""
-    return Path(env_path("V_ORDERS_DIR") or ORDERS_DIR / "volume_reduction")
+    value = env_path("V_ORDERS_DIR")
+    if value and not Path(value).exists() and not Path(value).parent.exists():
+        print(f"Note: V_ORDERS_DIR in .env does not exist ({value}), so {ORDERS_DIR / 'volume_reduction'} is used. "
+              "Update or remove V_ORDERS_DIR in .env.")
+        value = ""
+    return Path(value or ORDERS_DIR / "volume_reduction")
 
 
 def reduction_method(path):

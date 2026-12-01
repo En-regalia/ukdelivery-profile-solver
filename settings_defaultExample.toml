@@ -21,6 +21,11 @@
 # Date the order data was extracted. Shown on the customer summary so readers know how
 # current the figures are. Read by: customer_report.py
 source_date = "2026-11-01"
+# Orders that went by pallet network: the orders file's vehicle column (by header name) holds this
+# name. They are counted as pallet network 'before', not as a route.
+# Read by: planning_estimate.py, customer_report.py
+vehicle_column = "vehicleName"
+pallet_network_vehicle = "Pallet Network Vehicle"
 
 
 # -------------------------------------------------------------------------------------
@@ -43,6 +48,18 @@ locked = []
 # Read by: anneal_regional.py (warns if a matrix still gives them areas),
 #          planning_estimate.py, customer_report.py
 closing = ["Solihull"]
+
+# Close depots in stages (optional). Each inner list is one stage, in order. Stage 1 closes the
+# first depots: their areas move to the active depots, while depots closing later keep exactly
+# their own areas and take none. Stage 2 then closes the next ones; areas moved in stage 1 keep
+# their stage 1 depot (each area moves once). Every depot listed here counts as closing.
+# The Depot_assignment workbook gets a Stage column (filter on it), a "Changes by stage" sheet and
+# a stage summary; DEPOT_OUT is the final stage, and <DEPOT_OUT>_stage1.csv is stage 1 on its own.
+# Only used with [assignment] method = "preference". Leave empty ( [] ) to close all at once.
+# A closing cover depot (Bristol) has no cover role: no "driving past" test, cover_always unused.
+# Read by: steps/assign_depot.py
+closing_stages = []
+# closing_stages = [["Bristol Outbase"], ["Solihull"]]
 
 # Team code (7 digits, from the orders file) -> depot name.
 # Read by: planning_estimate.py (orders file), Matrix/current_depot.py
@@ -344,7 +361,16 @@ vehicle_share = 0.70
 
 # Orders that do not fit the fleet: pallet network cost per pallet, against the cost of running one
 # extra vehicle for a day. Shown per depot as extra vehicles or pallet network, and the cheaper of the two.
-pallet_rate = 70
+pallet_rate = 70            # flat rate per pallet: only for postcodes not in the charging matrix (or no matrix)
+# Pallet network charging matrix: data/pallet_network/pallet_network_matrix.csv, or PALLET_MATRIX_PATH in .env.
+# Columns Zone, Postcode, Economy Quarter/Half/Full, Next Day Quarter/Half/Full. Price per pallet; an order's
+# pallets are rounded up and sized by weight per pallet (quarter up to 250 kg, half up to 500 kg, else full).
+pallet_service = "Economy"  # "Economy" or "Next Day"
+# Which orders go to the pallet network when a depot's trucks are full:
+#   "cost"           keep the orders that cost most on the network per share of a truck; send the cheapest
+#   "smallest_first" place the smallest orders again first, so the largest go (the old rule)
+# The report compares the two (Detail - Cost). Read by: planning_estimate.py, customer_report.py
+overflow_rule = "cost"
 extra_vehicle_day = 550
 
 # Bank holidays in the budget year, not counted as working days (yyyy-mm-dd).

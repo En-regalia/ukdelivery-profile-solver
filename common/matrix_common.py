@@ -44,6 +44,17 @@ MATRIX_OPTIONS = {
 MATRIX_PATH = None        # set by full_run.py: every step then uses this matrix without asking again
 
 
+def matrix_from_choice(choice):
+    """"built" / "current" / "1" / "2" / a file path -> Path; None when nothing is given."""
+    choice = (choice or "").strip().strip('"').strip("'")
+    if not choice:
+        return None
+    named = {"built": "1", "current": "2"}.get(choice.lower(), choice)
+    if named in MATRIX_OPTIONS:
+        return MATRIX_OPTIONS[named][1]
+    return Path(choice)
+
+
 def select_matrix_path(must_exist=True):
     """Ask in the terminal which matrix to use. Repeats until a valid, existing file is chosen.
 
@@ -53,6 +64,11 @@ def select_matrix_path(must_exist=True):
     """
     if MATRIX_PATH is not None:
         return MATRIX_PATH
+    chosen = matrix_from_choice(os.getenv("MATRIX_CHOICE"))
+    if chosen is not None:                    # set by main.py --matrix (or the app): no prompt
+        if must_exist and not chosen.exists():
+            raise SystemExit(f"Matrix file not found: {chosen}")
+        return chosen
     print("\nWhich matrix should the solver use?")
     for key, (label, path) in MATRIX_OPTIONS.items():
         print(f"  {key}. {label}\n     {path}")
@@ -214,7 +230,16 @@ def closed_tour_km(pts, starts=20):
 
 
 def ask_skip(seconds=5, key="s"):
-    """True if the key is pressed within `seconds`; False if the time runs out."""
+    """True if the key is pressed within `seconds`; False if the time runs out.
+
+    SKIP_ASSIGNMENT in the environment (main.py --skip-assignment, or the app) answers without waiting:
+    1/yes/true = skip, 0/no/false = run it.
+    """
+    preset = (os.getenv("SKIP_ASSIGNMENT") or "").strip().lower()
+    if preset:
+        skip = preset in ("1", "yes", "true", "y", "s")
+        print(f"Depot assignment {'skipped' if skip else 'runs'} (chosen before the start).", flush=True)
+        return skip
     print(f"Press S to skip depot assignment & postcode assignment. Run only planning estimates"
           f"It runs in {seconds} seconds if nothing is pressed.", flush=True)
     try:

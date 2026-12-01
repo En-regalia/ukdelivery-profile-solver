@@ -63,7 +63,7 @@ import pandas as pd
 # ---- Settings -------------------------------------------------------------
 load_dotenv()
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # project root: common/, steps/, settings.py
-from settings import SETTINGS, ACTIVE_DEPOTS as _ACTIVE, LOCKED_DEPOTS, CLOSING_DEPOTS, fleet_caps
+from settings import SETTINGS, ACTIVE_DEPOTS as _ACTIVE, LOCKED_DEPOTS, CLOSING_DEPOTS, CLOSING_STAGES, fleet_caps
 
 DEPOT_PATH = Path(os.environ["DEPOT_PATH"])
 DEPOT_INFO_PATH = Path(os.environ["DEPOT_INFO_PATH"])
@@ -160,6 +160,8 @@ PREFERRED_BONUS_KM = setting("preferred_bonus_km", 15)  # current depot treated 
 # An empty active list means every depot in the depot info file (except closing ones).
 ACTIVE_DEPOTS = [d for d in _ACTIVE if d not in CLOSING_DEPOTS]
 locked = set(LOCKED_DEPOTS)   # "nearest" method only: depots that keep their current areas and take no others
+
+STAGED = len(CLOSING_STAGES) > 1   # close depots in stages ([depots] closing_stages)
 
 LEFTOVER = "Leftover"            # depot name for areas with no depot in the assigned helper file
 
@@ -518,17 +520,26 @@ def max_fleet_capacity(depots, check_pallets):
     return out
 
 
-def preference_stage(helper, depot_xy, volume, check_pallets=True):
-    """Watford-first assignment table, flagged list and depot loads. See the module docstring."""
+def preference_stage(helper, depot_xy, volume, check_pallets=True, fixed=None):
+    """Watford-first assignment table, flagged list and depot loads. See the module docstring.
+
+    fixed: {row index: (depot, stage, rule, reason, flag)} for areas that keep a depot chosen earlier (closing stages: an area moved
+    in stage 1 stays there in stage 2). They are placed first and count towards their depot's load.
+    When the cover depot is not active (it is closing), there is no cover role: no "driving past" test,
+    cover_always is ignored and rule 3 is skipped.
+    """
     from common.routing import vehicle_route    # imported here so the "nearest" method does not need it
 
     names = list(depot_xy)
-    for role, d in (("preferred_depot", PREFERRED_DEPOT), ("cover_depot", COVER_DEPOT)):
-        if d not in names:
-            raise SystemExit(f"[assignment] {role} '{d}' is not an active depot")
+    if PREFERRED_DEPOT not in names:
+        raise SystemExit(f"[assignment] preferred_depot '{PREFERRED_DEPOT}' is not an active depot")
     if PREFERRED_DEPOT == COVER_DEPOT:
         raise SystemExit("[assignment] preferred_depot and cover_depot must be different depots")
-    P, C = names.index(PREFERRED_DEPOT), names.index(COVER_DEPOT)
+    P = names.index(PREFERRED_DEPOT)
+    C = names.index(COVER_DEPOT) if COVER_DEPOT in names else None
+    if C is None:
+        print(f"Note: cover depot {COVER_DEPOT} is not active (closing), so there is no cover role: "
+              "no 'driving past' test and cover_always is not used.")
     others = [k for k in range(len(names)) if k not in (P, C)]
 
     dep = np.array([depot_xy[n] for n in names], dtype=float)
@@ -556,20 +567,26 @@ def preference_stage(helper, depot_xy, volume, check_pallets=True):
     d1_not_c = dist[:, not_c].min(axis=1)
     ratio_ok = dist <= REACH_RATIO * d1_not_c[:, None] + 1e-9
 
-    # Driving past Bristol: depot -> Bristol -> area is at most PAST_COVER_KM longer than depot -> area.
-    depot_to_c = np.hypot(dep[:, 0] - dep[C, 0], dep[:, 1] - dep[C, 1]) / 1000   # km, each depot to Bristol
-    detour = depot_to_c[None, :] + dist[:, [C]] - dist                          # km, area x depot
-    past_c = detour <= PAST_COVER_KM
-    past_c[:, C] = False                                                         # Bristol never drives past itself
+    if C is not None:
+        # Driving past Bristol: depot -> Bristol -> area is at most PAST_COVER_KM longer than depot -> area.
+        depot_to_c = np.hypot(dep[:, 0] - dep[C, 0], dep[:, 1] - dep[C, 1]) / 1000   # km, each depot to Bristol
+        detour = depot_to_c[None, :] + dist[:, [C]] - dist                          # km, area x depot
+        past_c = detour <= PAST_COVER_KM
+        past_c[:, C] = False                                                         # Bristol never drives past itself
 
-    # Areas always kept by Bristol: an exact area ("TQ6") or a whole letter group ("CF").
-    letters = pd.Series(areas).astype(str).str.upper().str.extract(r"^([A-Z]+)")[0].fillna("").to_numpy()
-    always_c = np.array([(str(a).upper() in COVER_ALWAYS) or (l in COVER_ALWAYS)
-                         for a, l in zip(areas, letters)])
+        # Areas always kept by Bristol: an exact area ("TQ6") or a whole letter group ("CF").
+        letters = pd.Series(areas).astype(str).str.upper().str.extract(r"^([A-Z]+)")[0].fillna("").to_numpy()
+        always_c = np.array([(str(a).upper() in COVER_ALWAYS) or (l in COVER_ALWAYS)
+                             for a, l in zip(areas, letters)])
+    else:                                              # cover depot closing: no cover rules
+        detour = np.full_like(dist, np.nan)
+        past_c = np.zeros_like(dist, dtype=bool)
+        always_c = np.zeros(len(areas), dtype=bool)
 
     reach = (loop <= caps_km[None, :]) & ratio_ok & ~past_c & ~no_grid[:, None]
-    reach[always_c, :] = False
-    reach[always_c, C] = ~no_grid[always_c]            # only Bristol can reach a cover_always area
+    if C is not None:
+        reach[always_c, :] = False
+        reach[always_c, C] = ~no_grid[always_c]        # only Bristol can reach a cover_always area
 
     t = pd.DataFrame({
         AREA: areas,
@@ -622,6 +639,11 @@ def preference_stage(helper, depot_xy, volume, check_pallets=True):
     hard_kg = {names[k]: cur_kg.get(names[k], 0.0) * (1 + GROWTH_HARD) for k in others}
     over_soft = set()
 
+    # 0. Areas fixed by an earlier closing stage keep that depot.
+    for i, (d, n, rule, reason, flag) in (fixed or {}).items():
+        if d in names and not no_grid[i]:
+            place(i, names.index(d), f"0 kept from stage {n} ({rule})", reason, flag)
+
     def preferred_fill(n):
         """Preferred depot takes every unplaced area it can reach, nearest to it first, up to its capacity."""
         for i in sorted((i for i in np.where(reach[:, P])[0] if not placed(i)), key=lambda i: (dist[i, P], areas[i])):
@@ -673,7 +695,7 @@ def preference_stage(helper, depot_xy, volume, check_pallets=True):
 
     # 3. Cover depot keeps or takes what no other depot can reach, or what those depots are too full
     #    for. It keeps them even over its capacity (flagged), so nothing is pushed back to a far depot.
-    for i in sorted((i for i in rows_i if not placed(i) and reach[i, C]),
+    for i in sorted((i for i in rows_i if C is not None and not placed(i) and reach[i, C]),
                     key=lambda i: (dist[i, C], areas[i])):
         could = [names[k] for k in [P] + others if reach[i, k]]
         why = (f"{', '.join(could)} full" if could
@@ -693,7 +715,7 @@ def preference_stage(helper, depot_xy, volume, check_pallets=True):
         k = near[i]
         place(i, k, "4 fallback to nearest", R_OUT_OF_REACH,
               f"Fallback (no depot can reach it within its route cap, {REACH_RATIO}x the nearest "
-              f"and without driving past {COVER_DEPOT}): "
+              + (f"and without driving past {COVER_DEPOT}" if C is not None else "") + "): "
               "may need pallet network")
     t.loc[no_grid, "Reason"] = R_NO_GRID
     t.loc[no_grid, "Flag"] = "No depot: no grid reference"
@@ -742,7 +764,27 @@ def check_preference(t):
     rows.append({"Check": f"No {PREFERRED_DEPOT} area beyond its reach (strays)",
                  "Result": "Pass" if strays.empty else "Flagged",
                  "Detail": ", ".join(strays[AREA]) or ""})
-    C = k_of[COVER_DEPOT]
+    C = k_of.get(COVER_DEPOT)
+    if C is None:                                       # cover depot closing: no cover checks
+        rows.append({"Check": f"{COVER_DEPOT} checks", "Result": "Not used",
+                     "Detail": f"{COVER_DEPOT} is closing in this run"})
+    else:
+        rows += cover_checks(t, names, reach, cap, load, C)
+    over = [d for d in names if cap[d][1] and load[d][0] > cap[d][1] + 0.5]
+    rows.append({"Check": "Depots over their capacity", "Result": "Pass" if not over else "Flagged",
+                 "Detail": ", ".join(f"{d} {load[d][0]:,.0f} of {cap[d][1]:,.0f} kg per day" for d in over)})
+    unplaced = t[(t[DEPOT] == "") & (t["Flag"] == "")]
+    rows.append({"Check": "Every postcode area has a depot, or is flagged",
+                 "Result": "Pass" if unplaced.empty else "FAIL", "Detail": ", ".join(unplaced[AREA])})
+    no_reason = t[(t["Flag"] != "") & (t["Reason"] == "")]
+    rows.append({"Check": "Every flagged area has a reason", "Result": "Pass" if no_reason.empty else "FAIL",
+                 "Detail": ", ".join(no_reason[AREA]) or f"{int((t['Flag'] != '').sum())} flagged"})
+    return pd.DataFrame(rows)
+
+
+def cover_checks(t, names, reach, cap, load, C):
+    """The cover depot's checks: it gains only what no other depot could take, and does not grow."""
+    rows = []
     gained = t[(t[DEPOT] == COVER_DEPOT) & (t["Current depot"] != COVER_DEPOT)]
     bad = []
     for i, r in gained.iterrows():
@@ -758,16 +800,7 @@ def check_preference(t):
     rows.append({"Check": f"{COVER_DEPOT} does not grow (kg per week, before vs after)",
                  "Result": "Pass" if after <= before + 0.5 else "Flagged",
                  "Detail": f"{before:,.0f} before, {after:,.0f} after"})
-    over = [d for d in names if cap[d][1] and load[d][0] > cap[d][1] + 0.5]
-    rows.append({"Check": "Depots over their capacity", "Result": "Pass" if not over else "Flagged",
-                 "Detail": ", ".join(f"{d} {load[d][0]:,.0f} of {cap[d][1]:,.0f} kg per day" for d in over)})
-    unplaced = t[(t[DEPOT] == "") & (t["Flag"] == "")]
-    rows.append({"Check": "Every postcode area has a depot, or is flagged",
-                 "Result": "Pass" if unplaced.empty else "FAIL", "Detail": ", ".join(unplaced[AREA])})
-    no_reason = t[(t["Flag"] != "") & (t["Reason"] == "")]
-    rows.append({"Check": "Every flagged area has a reason", "Result": "Pass" if no_reason.empty else "FAIL",
-                 "Detail": ", ".join(no_reason[AREA]) or f"{int((t['Flag'] != '').sum())} flagged"})
-    return pd.DataFrame(rows)
+    return rows
 
 
 def check_assignment(t, depot_xy):
@@ -866,18 +899,70 @@ def settings_rows(depot_xy, check_pallets):
     ] if METHOD == "preference" else []))
 
 
-def run_distance_stage(helper, depot_xy):
-    ROUTE_CAP.update(orders_route_caps(helper, depot_xy))
-    volume, has_pal = load_area_volume(ORDERS_PATH, helper[AREA].str.strip().str.upper())
-    volume.index = helper[AREA].to_numpy()
+def compute_stage(helper, depot_xy, volume, has_pal, fixed=None):
+    """One assignment pass: (table, flagged, depot loads, checks)."""
     if METHOD == "preference":
-        t, leftovers, loads = preference_stage(helper, depot_xy, volume, check_pallets=has_pal)
+        t, leftovers, loads = preference_stage(helper, depot_xy, volume, check_pallets=has_pal, fixed=fixed)
         checks = check_preference(t)
     else:
         t, leftovers, loads = distance_stage(helper, depot_xy, volume, check_pallets=has_pal)
         t["_E"], t["_N"] = helper[EAST].to_numpy(), helper[NORTH].to_numpy()
         checks = check_assignment(t, depot_xy)
         t = t.drop(columns=["_E", "_N"])
+    return t, leftovers, loads, checks
+
+
+def staged(helper, depot_xy, volume, has_pal):
+    """Closing in stages ([depots] closing_stages, e.g. [["Bristol Outbase"], ["Solihull"]]).
+
+    Stage n closes that stage's depots. Depots closing in a later stage keep exactly their own areas and
+    take none (they are left out of the pass). Areas that changed depot in an earlier stage keep that depot
+    (each area moves once). Returns the final stage's table, flagged, loads, checks, and per area the stage
+    it changed in plus the depot it had after each stage.
+    """
+    stage_of = pd.Series("", index=helper.index, dtype=object)       # stage an area changed depot in
+    after = {}                                                       # stage -> Series of depot per area
+    fixed_depot = {}                                                 # helper index -> depot fixed earlier
+    stage_tables = []
+    for n, stage in enumerate(CLOSING_STAGES, start=1):
+        later = [d for st in CLOSING_STAGES[n:] for d in st]
+        keep = helper[DEPOT].isin(later)
+        idx = helper.index[~keep]
+        sub = helper.loc[idx].reset_index(drop=True)
+        vol = volume.iloc[[helper.index.get_loc(i) for i in idx]]
+        fixed = {j: fixed_depot[i] for j, i in enumerate(idx) if i in fixed_depot}
+        print(f"\n=== Stage {n}: close {', '.join(stage)}"
+              + (f"; {', '.join(later)} keep their own areas" if later else "")
+              + (f"; {len(fixed)} areas keep their stage {n - 1} depot" if fixed else "") + " ===")
+        t, leftovers, loads, checks = compute_stage(sub, depot_xy, vol, has_pal, fixed)
+        t.index = idx
+        dep = helper[DEPOT].copy()
+        dep.loc[idx] = t[DEPOT].replace("", LEFTOVER).to_numpy()
+        prev = after.get(n - 1, helper[DEPOT])
+        moved = (dep != prev) & (stage_of == "")
+        stage_of[moved] = n
+        for i in helper.index[moved]:
+            r = t.loc[i]
+            fixed_depot[i] = (dep[i], n, r.get("Rule", ""), r.get("Reason", ""), r.get("Flag", ""))
+        after[n] = dep
+        stage_tables.append((n, stage, t, loads))
+        print(f"Stage {n}: {int(moved.sum())} areas change depot")
+    t = t.reset_index(drop=True)
+    return t, leftovers, loads, checks, stage_of.reset_index(drop=True), after, stage_tables
+
+
+def run_distance_stage(helper, depot_xy):
+    ROUTE_CAP.update(orders_route_caps(helper, depot_xy))
+    volume, has_pal = load_area_volume(ORDERS_PATH, helper[AREA].str.strip().str.upper())
+    volume.index = helper[AREA].to_numpy()
+    stages = STAGED and METHOD == "preference"
+    if STAGED and not stages:
+        print('Note: [depots] closing_stages is only used with [assignment] method = "preference"; '
+              "all closing depots close at once.")
+    if stages:
+        t, leftovers, loads, checks, stage_of, after, stage_tables = staged(helper, depot_xy, volume, has_pal)
+    else:
+        t, leftovers, loads, checks = compute_stage(helper, depot_xy, volume, has_pal)
 
     print("\nDepot loads (capacity per day: " + ("[assignment.max_fleet] at the fill target, else [fleet]"
           if METHOD == "preference" else "[fleet] vehicles x load per vehicle") + ", see the Capacity sheet)")
@@ -900,6 +985,18 @@ def run_distance_stage(helper, depot_xy):
         cols[3:3] = ["Rule"]
         cols += [f"Km to {PREFERRED_DEPOT}", f"{PREFERRED_DEPOT} loop km", f"{PREFERRED_DEPOT} can reach",
                  "Depots that can reach"]
+    # Closing depot: the area's current depot when that depot closes (filter on it in Excel)
+    t["Closing depot"] = np.where(t["Current depot"].isin(CLOSING_DEPOTS), t["Current depot"], "")
+    cols.insert(cols.index("Changed") + 1, "Closing depot")
+    leftovers = leftovers.copy()
+    leftovers["Closing depot"] = np.where(leftovers["Current depot"].isin(CLOSING_DEPOTS), leftovers["Current depot"], "")
+    if stages:
+        t["Stage"] = stage_of.to_numpy()
+        for n, *_ in stage_tables[:-1]:
+            t[f"Depot after stage {n}"] = after[n].to_numpy()
+        cols[1:1] = ["Stage"]
+        cols[cols.index(DEPOT) + 1:cols.index(DEPOT) + 1] = [f"Depot after stage {n}" for n, *_ in stage_tables[:-1]]
+        leftovers = t.loc[t["Flag"] != ""]
     out = DEPOT_OUT.parent / f"Depot_assignment_{RUN_STAMP}.xlsx"
     LAST_WORKBOOK[0] = out
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -910,7 +1007,24 @@ def run_distance_stage(helper, depot_xy):
         checks.to_excel(xl, sheet_name="Checks", index=False)
         capacity_rows(depot_xy).to_excel(xl, sheet_name="Capacity", index=False)
         settings_rows(depot_xy, has_pal).to_excel(xl, sheet_name="Settings", index=False)
+        if stages:
+            stage_changes(t, after).to_excel(xl, sheet_name="Changes by stage", index=False)
+            stage_summary(t, after).to_excel(xl, sheet_name="Stage summary", index=False)
+            for n, stage, _, st_loads in stage_tables[:-1]:
+                st_loads.to_excel(xl, sheet_name=f"Depot loads stage {n}", index=False)
     print(f"Saved: {out}")
+    if stages:
+        print("\nChanges by stage")
+        print(stage_summary(t, after).to_string(index=False))
+        # Helper file for each earlier stage, so that stage can be run through the pipeline on its own
+        for n, *_ in stage_tables[:-1]:
+            h = helper.copy()
+            h["Current depot"] = helper[DEPOT]
+            h[DEPOT] = after[n].to_numpy()
+            h["Changed"] = h[DEPOT] != h["Current depot"]
+            st_out = DEPOT_OUT.with_name(f"{DEPOT_OUT.stem}_stage{n}{DEPOT_OUT.suffix}")
+            h.to_csv(st_out, index=False, encoding="utf-8-sig")
+            print(f"Saved stage {n} depot file: {st_out}")
 
     # Helper file for build_matrix: same columns as the input, depot replaced. Areas with no depot
     # (fallback off, or no grid reference) get LEFTOVER, which is not active, so the anneal does not
@@ -923,6 +1037,34 @@ def run_distance_stage(helper, depot_xy):
     result["Review"] = t["Flag"].to_numpy()
     result["_kg"] = t["kg per day"].to_numpy()
     return result
+
+
+def stage_changes(t, after):
+    """Every area that changes depot, with its stage: one row per area, filterable in Excel."""
+    ch = t[t["Stage"] != ""]
+    out = pd.DataFrame({
+        "Stage": ch["Stage"].astype(int),
+        "Closing in this stage": [", ".join(CLOSING_STAGES[n - 1]) for n in ch["Stage"].astype(int)],
+        "Closing depot": ch["Closing depot"],
+        AREA: ch[AREA],
+        "From depot": ch["Current depot"],
+        "To depot": [after[n][i] for i, n in zip(ch.index, ch["Stage"].astype(int))],
+        "Final depot": ch[DEPOT],
+        "kg per day": ch["kg per day"],
+        "kg per week": (5 * ch["kg per day"]).round(),
+        "Rule": ch.get("Rule", ""),
+        "Flag": ch["Flag"],
+    })
+    return out.sort_values(["Stage", "From depot", "To depot", AREA]).reset_index(drop=True)
+
+
+def stage_summary(t, after):
+    """Per stage: areas and kg per week moving from each depot to each depot."""
+    ch = stage_changes(t, after)
+    if ch.empty:
+        return pd.DataFrame(columns=["Stage", "From depot", "To depot", "Areas", "kg per week"])
+    return (ch.groupby(["Stage", "Closing in this stage", "From depot", "To depot"])
+            .agg(Areas=(AREA, "size"), **{"kg per week": ("kg per week", "sum")}).reset_index())
 
 
 # ---- Coverage map ---------------------------------------------------------

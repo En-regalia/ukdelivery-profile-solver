@@ -58,6 +58,7 @@ depot legs; Stop km is stop-to-stop only. Km columns are added to Weeks, Routes
 and Summary, and the Route detail sheet lists every stop. Totals only in the
 route summary; no route order sheet beyond that detail.
 """
+import copy
 import os
 import random
 from datetime import datetime
@@ -69,6 +70,7 @@ import pandas as pd
 import sys, pathlib  # noqa: E401
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))   # project root: common/, steps/, settings.py
 from common.matrix_common import AREA, DAYS, map_days
+from common import pallet_network
 from common.routing import DEPOT_KEY, load_grid_refs, route_legs, sum_route_km, vehicle_route
 from common.maps_common import MAP_DPI, load_uk_outline
 from common import postcodes
@@ -124,13 +126,25 @@ DATE_COL, KG_COL, PAL_COL, TEAM_COL, ROUTE_COL, AREA_COL = 8, 9, 10, 24, 32, 39
 POSTCODE_NAME = "dropoffPostCode"     # delivery postcode column, by header name (stops; see postcodes.py)
 STATE_NAME = "stateText"              # order state column, by header name
 CANCELLED_STATES = ["Cancelled"]      # left out of the planning estimate, before and after
+# Orders that went by pallet network before: the vehicle column (by header name) holds this name.
+# They are not a real route: left out of the actual routes, and counted as pallet network 'before'.
+VEHICLE_NAME = SETTINGS["data"].get("vehicle_column", "vehicleName")
+PALLET_VEHICLE = SETTINGS["data"].get("pallet_network_vehicle", "Pallet Network Vehicle")
 # Actual (before) figures: real routes by route ID from the orders file in CONSOLIDATED_PATH
 # (the file build_matrix reads), Cancelled dropped. Not set: the planning orders are used.
+OVERFLOW_RULE = str(SETTINGS.get("cost", {}).get("overflow_rule", "cost")).strip().lower()
+if OVERFLOW_RULE not in ("cost", "smallest_first"):
+    raise SystemExit(f'[cost] overflow_rule must be "cost" or "smallest_first", not {OVERFLOW_RULE!r}')
 EXTRA_TRUCKS_MAX = SETTINGS["report"].get("max_extra_vehicles", 3)   # extra 18t trucks tried on a day with fleet overflow
 DEPOT_CODES = TEAM_CODES  # team code -> depot, settings.toml [depots.team_codes]
 PALLET = "Pallet network"
 
 AUTO = SETTINGS["planning"]["auto"]  # True = unattended: use the most recent run without asking
+# NO_PROMPTS=1 (main.py with options, or the app): never wait for typing. Orders = CONSOLIDATED_PATH,
+# newest run, plan source from PLAN_SOURCE (anneal or sweep, default sweep).
+NO_PROMPTS = os.getenv("NO_PROMPTS", "").strip() == "1"
+if NO_PROMPTS:
+    AUTO = True
 
 # ---- Choose Anneal File run --------------------------------------------------------------
 def ask_path(prompt):
@@ -201,6 +215,8 @@ def load_orders(path, drop_cancelled=False):
     })
     o["postcode"] = (postcodes.norm_postcode(raw[cols[POSTCODE_NAME]]) if POSTCODE_NAME in cols else "")
     o["state"] = raw[cols[STATE_NAME]].str.strip() if STATE_NAME in cols else ""
+    if VEHICLE_NAME in cols:                       # no column: pallet network before is unknown
+        o["pallet_net"] = raw[cols[VEHICLE_NAME]].str.strip().str.casefold() == PALLET_VEHICLE.strip().casefold()
     print(f"Rows read: {len(o):,}")
     if drop_cancelled:
         cancelled = o["state"].isin(CANCELLED_STATES)
@@ -269,6 +285,14 @@ def choose_planning_source():
     """Planning step only: anneal or sweep output. Waits for a valid answer (no default)."""
     if SWEEP_FOLDER is None:
         raise SystemExit("S_OUTPUT_DIR is not set in .env, so sweep runs cannot be chosen")
+    preset = (os.getenv("PLAN_SOURCE") or ("sweep" if NO_PROMPTS else "")).strip().lower()
+    if preset:
+        if preset not in ("anneal", "sweep", "1", "2"):
+            raise SystemExit(f"PLAN_SOURCE must be anneal or sweep, not {preset!r}")
+        print(f"Plan source: {'anneal' if preset in ('anneal', '1') else 'sweep'} (chosen before the start)")
+        if preset in ("anneal", "1"):
+            return choose_run(ANNEAL_FOLDER, "anneal")
+        return choose_run(SWEEP_FOLDER, "sweep")
     while True:
         choice = input("Plan source: 1 = Anneal, 2 = Sweep: ").strip()
         if choice == "1":
@@ -293,6 +317,8 @@ def choose_orders_path():
     if not CONSOLIDATED_PATH:
         return check_csv(ask_path("Please enter path to raw csv file: "))
     print(f"\nOrders csv file: {CONSOLIDATED_PATH}")
+    if NO_PROMPTS:
+        return check_csv(CONSOLIDATED_PATH)
     answer = timed_input(f"Press Enter to use it, or type another path "
                          f"(used after {PROMPT_SECONDS} seconds): ", PROMPT_SECONDS, "")
     if answer == "":
@@ -630,14 +656,33 @@ def consolidate_trucks(trucks, coords, route_km, cap, lim26, limit=None):
     return trucks
 
 
-def fit_fleet(trucks, fleet, route_km, cap):
+def network_cost(item):
+    """Pallet network charge of one order item (stop, kg, pal), from the charging matrix."""
+    return pallet_network.order_cost(area_of(item[0]), item[1], item[2])
+
+
+def space(item, vtype):
+    """Share of an empty truck of vtype the order takes (the larger of its kg and pallet shares)."""
+    spec = VEHICLE_TYPES[vtype]
+    return max(item[1] / spec["kg"], item[2] / spec["pallets"], 1e-6)
+
+
+def fit_fleet(trucks, fleet, route_km, cap, rule=None):
     """Trim trucks to the fleet. Returns (kept trucks, fleet overflow as (area, kg, pal) tuples).
 
     26t trucks over the 26t fleet are dropped first, then 18t trucks over the 18t fleet.
     A dropped truck's orders go into the kept trucks where they fit within the cap (an 18t
-    kept truck may be upgraded only if the 26t fleet has room). The truck with the fewest
-    orders is dropped first. Orders that still cannot be placed are the fleet overflow.
+    kept truck may be upgraded only if the 26t fleet has room). Orders that still cannot be
+    placed are the fleet overflow (pallet network).
+
+    rule ([cost] overflow_rule):
+    "smallest_first": the truck with the fewest orders is dropped; its orders are placed again
+        smallest first, so the largest are the ones left over.
+    "cost": the truck whose orders cost least on the pallet network is dropped; its orders are
+        placed again by pallet network charge per share of a truck, highest first, so the orders
+        left over are the cheapest to send for the truck space they take.
     """
+    rule = rule or OVERFLOW_RULE
     lim8, lim26 = fleet["HGV"], fleet["26t"]
     kept = list(trucks)
     overflow = []
@@ -647,9 +692,14 @@ def fit_fleet(trucks, fleet, route_km, cap):
 
     def drop_one(vtype):
         cands = [v for v in kept if v["type"] == vtype]
-        dropped = min(cands, key=lambda v: (len(v["items"]), v["kg"]))
+        if rule == "cost":
+            dropped = min(cands, key=lambda v: (sum(network_cost(it) for it in v["items"]), len(v["items"])))
+            order = sorted(dropped["items"], key=lambda it: -network_cost(it) / space(it, vtype))
+        else:
+            dropped = min(cands, key=lambda v: (len(v["items"]), v["kg"]))
+            order = sorted(dropped["items"], key=lambda it: (it[1], it[2]))
         kept[:] = [v for v in kept if v is not dropped]
-        for item in sorted(dropped["items"], key=lambda it: (it[1], it[2])):
+        for item in order:
             area, kg, pal = item
             best = None
             for dst in kept:
@@ -739,6 +789,9 @@ def pack_at(orders, coords, route_km, caps, fleet, limit):
 
     trucks = consolidate_trucks(hgv + heavy, coords, route_km, caps["HGV"], fleet["26t"], limit)
     over = over_fleet(trucks, fleet)
+    alt_rule = "smallest_first" if OVERFLOW_RULE == "cost" else "cost"
+    alt_over = (fit_fleet(copy.deepcopy(trucks), fleet, route_km, caps["HGV"], alt_rule)[1]
+                if over else [])        # the other rule on the same trucks, for the comparison only
     trucks, fleet_over = fit_fleet(trucks, fleet, route_km, caps["HGV"])
     vans = consolidate(van_loads, coords, route_km, caps, limit)
 
@@ -747,6 +800,9 @@ def pack_at(orders, coords, route_km, caps, fleet, limit):
             + [("fleet", a, k, p) for a, k, p in fleet_over])
     overflow = pd.DataFrame(rows, columns=["Reason", "area", "kg", "pal"])
     overflow["area"] = overflow["area"].map(area_of)    # report overflow by district
+    overflow["cost"] = [pallet_network.order_cost(a, k, p) for a, k, p in
+                        zip(overflow["area"], overflow["kg"], overflow["pal"])]
+    overflow.attrs["alt_fleet_cost"] = sum(network_cost(it) for it in alt_over) if over else None
     return vans + trucks, overflow, over
 
 
@@ -818,10 +874,39 @@ def area_depots(plans):
 
 
 def empty_pack():
-    return [], pd.DataFrame(columns=["Reason", "area", "kg", "pal"]), MAX_ADDED_KM, False
+    return [], pd.DataFrame(columns=["Reason", "area", "kg", "pal", "cost"]), MAX_ADDED_KM, False
 
 
 _NOTED = set()   # depots with no plan already reported
+_NO_PLAN_NOTED = set()   # (week, message) already printed (scenario runs simulate a week many times)
+
+
+def note_no_plan(label, rows):
+    """One line per week for orders whose postcode area is in no depot's plan (they go to the
+    pallet network): orders with a blank area column, and areas the plan does not cover, with
+    order counts and kg. Printed once per week and message."""
+    if rows.empty:
+        return
+    blank = rows["area"].fillna("").astype(str).str.strip() == ""
+    msgs = []
+    if blank.any():
+        b = rows[blank]
+        pcs = b["postcode"].fillna("").astype(str).str.strip() if "postcode" in b else pd.Series(dtype=str)
+        pcs = sorted({p for p in pcs if p})
+        msgs.append(f"{len(b):,} order{'s' if len(b) != 1 else ''} ({b['kg'].sum():,.0f} kg) with a blank postcode area in the orders "
+                    f"file, sent to the pallet network"
+                    + (f"; their postcodes: {', '.join(pcs[:5])}{' ...' if len(pcs) > 5 else ''}" if pcs
+                       else "; no postcode either"))
+    rest = rows[~blank]
+    if len(rest):
+        g = rest.groupby("area")["kg"].agg(["size", "sum"])
+        parts = [f"{a} ({int(n)} order{'s' if n != 1 else ''}, {kg:,.0f} kg)" for a, (n, kg) in g.iterrows()]
+        msgs.append(f"{len(g)} postcode areas in no depot's plan, {len(rest):,} orders sent to the pallet "
+                    f"network: {', '.join(parts[:10])}{' ...' if len(parts) > 10 else ''}")
+    for m in msgs:
+        if (label, m) not in _NO_PLAN_NOTED:
+            _NO_PLAN_NOTED.add((label, m))
+            print(f"{label}: {m}")
 
 
 def extra_trucks_needed(orders, coords, depot_xy, caps, fleet):
@@ -866,9 +951,7 @@ def simulate(label, wk, wo, plans, coords, depot_xy, extra_check=False):
                          f"  Plan depots: {sorted(plans) or 'none'}\n"
                          "Check the plan run folder and that the orders file's area column "
                          "(column AN) holds postcode districts in the same format as the plan.")
-    unmatched = sorted(set(weekday.loc[weekday["new_depot"] == PALLET, "area"]))
-    if unmatched:
-        print(f"{label}: {len(unmatched)} areas in no plan, sent to pallet network: {unmatched}")
+    note_no_plan(label, weekday[weekday["new_depot"] == PALLET])
     caches = {d: {} for d in plans}
     weekday["new_day"] = [
         PALLET if nd == PALLET else target_day(r, plans[nd][0], plans[nd][1], caches[nd])
@@ -918,7 +1001,8 @@ def simulate(label, wk, wo, plans, coords, depot_xy, extra_check=False):
             out["Vehicles"] += rows_b + rows_a
 
             # Actual routes for the day, split by whether the whole route fits a van
-            rt = before.groupby("route")[["kg", "pal"]].sum()
+            on_routes = before[~before["pallet_net"]] if "pallet_net" in before else before   # not pallet network
+            rt = on_routes.groupby("route")[["kg", "pal"]].sum()
             van_routes = int(sum(route_is_van(k, p) for k, p in zip(rt["kg"], rt["pal"])))
             vans_b, hgvs_b, t26_b = type_counts(veh_b)
             vans_a, hgvs_a, t26_a = type_counts(veh_a)
@@ -926,14 +1010,19 @@ def simulate(label, wk, wo, plans, coords, depot_xy, extra_check=False):
             rc_a_n, rc_a_kg, fl_a_n, fl_a_kg = overflow_counts(over_a)
             fl_a_pal = round(over_a.loc[over_a["Reason"] == "fleet", "pal"].sum(), 1)
             rc_a_pal = round(over_a.loc[over_a["Reason"] != "fleet", "pal"].sum(), 1)
+            fl_a_cost = round(over_a.loc[over_a["Reason"] == "fleet", "cost"].sum(), 2) if len(over_a) else 0.0
+            rc_a_cost = round(over_a.loc[over_a["Reason"] != "fleet", "cost"].sum(), 2) if len(over_a) else 0.0
+            alt = over_a.attrs.get("alt_fleet_cost")
+            pn_cost = round(sum(pallet_network.order_cost(a, k, p_) for a, k, p_ in
+                                zip(pallet["area"], pallet["kg"], pallet["pal"])), 2)
             extra = (extra_trucks_needed(after, coords, depot_xy[depot], caps, fleet)
                      if extra_check and fl_a_n else None)
 
             out["Daily"].append({
                 "Week": label, "Depot": depot, "Day": day,
-                "Routes before": before["route"].nunique(),
+                "Routes before": on_routes["route"].nunique(),
                 "Van routes before": van_routes,
-                "HGV routes before": before["route"].nunique() - van_routes,
+                "HGV routes before": on_routes["route"].nunique() - van_routes,
                 "Vehicles before": len(veh_b),
                 "Vans before": vans_b,
                 "HGVs before": hgvs_b,
@@ -959,6 +1048,10 @@ def simulate(label, wk, wo, plans, coords, depot_xy, extra_check=False):
                 "Over fleet after KG": fl_a_kg,
                 "Over fleet after pallets": fl_a_pal,
                 "Over route cap after pallets": rc_a_pal,
+                "Pallet network cost": pn_cost,                 # areas in no plan (charging matrix)
+                "Over fleet after cost": fl_a_cost,
+                "Over route cap after cost": rc_a_cost,
+                "Over fleet after cost, other rule": round(alt, 2) if alt is not None else fl_a_cost,
                 "Extra trucks needed after": extra,
                 "KG after": round(after["kg"].sum()),
                 "Pallets after": round(after["pal"].sum(), 1),
@@ -971,7 +1064,8 @@ def simulate(label, wk, wo, plans, coords, depot_xy, extra_check=False):
             for _, r in over_a.iterrows():
                 out["Overflow"].append({"Week": label, "Depot": depot, "Day": day, "Area": r["area"],
                                         "Reason": r["Reason"], "KG": round(r["kg"]),
-                                        "Pallets": round(r["pal"], 1)})
+                                        "Pallets": round(r["pal"], 1),
+                                        "Pallet network cost": round(r["cost"], 2)})
 
         out["Checks"].append({"Week": label, "Week ID": wk, "Depot": depot,
                               "Simulated KG": round(own["kg"].sum()),
@@ -1032,7 +1126,7 @@ def route_rows(label, res, actual=()):
                 for _, r in g.iterrows():
                     rows.append({"Week": label, "Depot": depot, "Day": day, "Route": int(r["Vehicle"]),
                                  "Type": r["Type"], "Weight": int(r["KG"]), "Pallets": r["Pallets"],
-                                 "Drops": int(r["Drops"]),
+                                 "Drops": int(r["Drops"]), "Areas": r["Areas"],
                                  "Route km": r["Route km"], "Stop km": r["Stop km"],
                                  "Over van 500 km": bool(r["Over van 500 km"]),
                                  "Areas without grid ref": int(r["Areas without grid ref"]),
@@ -1122,6 +1216,8 @@ def actual_route_rows(orders, coords, depot_xy):
     """
     rows = []
     o = orders[orders["day"].isin(DAYS)]
+    if "pallet_net" in o:
+        o = o[~o["pallet_net"]]                   # pallet network orders: not a vehicle route
     for (wk, depot, day, route), g in o.groupby(["wk", "depot", "day", "route"]):
         if depot not in depot_xy:
             continue
@@ -1418,6 +1514,10 @@ def main():
         print(f"\nActual routes from the orders file (CONSOLIDATED_PATH): {CONSOLIDATED_PATH}")
         raw_orders = load_orders(CONSOLIDATED_PATH, drop_cancelled=True)
         postcodes.add_stops(raw_orders, coords, "Raw orders")
+        pn = raw_orders[raw_orders["pallet_net"]] if "pallet_net" in raw_orders else raw_orders.iloc[:0]
+        print(f"Pallet network before ({VEHICLE_NAME} = {PALLET_VEHICLE!r}): {len(pn):,} orders, "
+              f"{pn['kg'].sum():,.0f} kg, not counted as routes" if len(pn) else
+              f"No pallet network orders before: no {VEHICLE_NAME} = {PALLET_VEHICLE!r} in the orders file")
     else:
         print("CONSOLIDATED_PATH not set or not a file: actual routes and 'before' figures use the planning orders "
               "(builder-consolidated), so real route counts may be low")
@@ -1518,6 +1618,9 @@ def main():
                                     actual_routes=[r for r in actual if r["Week"] in weeks],
                                     actual_orders=raw_orders[raw_orders["wk"].isin(weeks)])
         print(f"Saved {rep}")
+    else:
+        from settings import SETTINGS_PATH
+        print(f"Customer report skipped: customer_report = false under [planning] in {SETTINGS_PATH}")
 
 
 if __name__ == "__main__":
