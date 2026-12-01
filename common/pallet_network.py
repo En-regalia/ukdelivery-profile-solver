@@ -23,7 +23,8 @@ SIZES = [("Quarter", 250), ("Half", 500), ("Full", float("inf"))]
 FLAT = float(C.get("pallet_rate", 70) or 0)
 SERVICE = str(C.get("pallet_service", "Economy")).strip()
 
-_rates = None          # postcode -> {size: price}
+SERVICES = ["Economy", "Next Day"]
+_rates = {}            # service -> {postcode -> {size: price}}
 _misses = set()        # districts priced at the flat rate
 
 
@@ -40,16 +41,17 @@ def _money(text):
         return None
 
 
-def rates():
-    """postcode (district or area, upper case) -> {"Quarter": £, "Half": £, "Full": £}; {} with no matrix."""
-    global _rates
-    if _rates is not None:
-        return _rates
-    _rates = {}
+def rates(service=None):
+    """postcode (district or area, upper case) -> {"Quarter": £, "Half": £, "Full": £}; {} with no matrix.
+    service: "Economy" or "Next Day" (default: [cost] pallet_service)."""
+    service = service or SERVICE
+    if service in _rates:
+        return _rates[service]
+    out = _rates[service] = {}
     path = matrix_path()
     if not path.is_file():
         print(f"Pallet network matrix not found ({path}): flat {FLAT:,.2f} per pallet ([cost] pallet_rate)")
-        return _rates
+        return out
     import csv
     for enc in ("utf-8-sig", "cp1252"):
         try:
@@ -64,11 +66,11 @@ def rates():
         pc = str(r.get("Postcode", "")).strip().upper()
         if not pc:
             continue
-        prices = {size: _money(r.get(f"{SERVICE} {size}")) for size, _ in SIZES}
+        prices = {size: _money(r.get(f"{service} {size}")) for size, _ in SIZES}
         if all(v is not None for v in prices.values()):
-            _rates[pc] = prices
-    print(f"Pallet network matrix: {len(_rates):,} postcodes, {SERVICE} prices ({path.name})")
-    return _rates
+            out[pc] = prices
+    print(f"Pallet network matrix: {len(out):,} postcodes, {service} prices ({path.name})")
+    return out
 
 
 def size_of(kg, pallets):
@@ -78,9 +80,9 @@ def size_of(kg, pallets):
     return n, next(size for size, top in SIZES if per <= top)
 
 
-def price(district, size):
+def price(district, size, service=None):
     """Price per pallet of this size to a district, or None if the matrix has neither it nor its area."""
-    r = rates()
+    r = rates(service)
     d = str(district or "").strip().upper().split("|", 1)[0]
     hit = r.get(d) or r.get(re.match(r"[A-Z]*", d).group(0))
     return hit[size] if hit else None

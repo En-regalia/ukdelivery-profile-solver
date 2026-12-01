@@ -25,6 +25,10 @@ Pages:
   Volume reduction  make the reduction scenarios (e.g. 10, 15 and 20%) on a run's plan and compare
             the options: vehicles saved, route km, weight removed, by depot, with each option's
             customer report and a button to rerun the whole plan on its reduced orders file.
+  Pallet network  average pallet network charge per delivery from the actual pallet network orders
+            (vehicleName), a suggested customer tariff for paid deliveries (oversized, Euro and small
+            pallet, single box) with the admin fee as its own line ([pallet_tariff] in settings.toml),
+            the same for the orders a run's plan sends by pallet network, and Export to Excel.
   Compare   two runs side by side (same figures as Reduction_comparison).
   Settings  edit settings.toml (checked before saving, old copy kept) and see the .env paths.
 
