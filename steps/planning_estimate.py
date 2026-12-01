@@ -1560,6 +1560,9 @@ def main():
                                     actual_routes=[r for r in actual if r["Week"] in weeks],
                                     actual_orders=raw_orders[raw_orders["wk"].isin(weeks)])
         print(f"Saved {rep}")
+    else:
+        from settings import SETTINGS_PATH
+        print(f"Customer report skipped: customer_report = false under [planning] in {SETTINGS_PATH}")
 
 
 if __name__ == "__main__":

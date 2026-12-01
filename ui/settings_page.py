@@ -1,4 +1,5 @@
 """Settings page: view and edit settings.toml (checked before saving), and see the folders from .env."""
+import hashlib
 from datetime import datetime
 from pathlib import Path
 
@@ -23,7 +24,10 @@ with tab_edit:
     st.caption(f"{path}. Changes apply to the next run. A copy of the old file is kept as "
                "settings_backup_<date>.toml before each save.")
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
-    new = st.text_area("settings.toml", text, height=600, label_visibility="collapsed")
+    # Keyed on the file's text, so a change made outside the app (Notepad) shows here at once and an
+    # older copy left in the box can never be saved back over it.
+    new = st.text_area("settings.toml", text, height=600, label_visibility="collapsed",
+                       key=f"settings_text_{hashlib.md5(text.encode()).hexdigest()}")
     c1, c2 = st.columns([1, 5])
     if c1.button("Save", type="primary", disabled=new == text):
         try:
@@ -32,6 +36,10 @@ with tab_edit:
             st.error(f"Not saved: the file would not read ({e}). Check quotes around text and commas in lists "
                      "near that line.")
         else:
+            if path.is_file() and path.read_text(encoding="utf-8") != text:
+                st.error("Not saved: settings.toml changed outside the app since this page loaded. "
+                         "Refresh the page to see the new file, then make your change again.")
+                st.stop()
             backup = path.with_name(f"settings_backup_{datetime.now():%m-%d_%H-%M-%S}.toml")
             if path.is_file():
                 backup.write_text(text, encoding="utf-8")

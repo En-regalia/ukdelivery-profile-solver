@@ -10,6 +10,15 @@ st.title("Run")
 job = lib.current_job()
 running = lib.job_running()
 
+def report_note(cfg):
+    """Say up front whether the run will write a customer report (settings.toml [planning])."""
+    if cfg.get("planning", {}).get("customer_report", True):
+        st.caption("Customer report: on (settings.toml [planning] customer_report = true).")
+    else:
+        st.warning("Customer report is off: settings.toml [planning] has customer_report = false, so this run "
+                   f"writes no customer report. Set it to true on the Settings page ({lib.settings_path()}).")
+
+
 JOBS = {"full": "Full run", "reduced": "Reduced run", "consolidate": "Consolidate raw data"}
 kind = st.radio("Job", list(JOBS), format_func=JOBS.get, horizontal=True, disabled=running, key="job_kind")
 e = lib.env()
@@ -45,6 +54,8 @@ if kind == "full":
                 + ". The depot assignment workbook gets a Stage column and a Changes by stage sheet.")
         elif depots.get("closing"):
             st.caption(f"Closing: {', '.join(depots['closing'])} (settings.toml [depots]).")
+    if not err:
+        report_note(cfg)
     if not e.get("RUN_OUTPUT_DIR"):
         st.warning("RUN_OUTPUT_DIR is not set in .env, so the outputs go to the separate anneal, sweep and "
                    "plan folders instead of one run folder.")
@@ -71,6 +82,9 @@ elif kind == "reduced":
             else lib.run_label(base[base["Folder"] == f].iloc[0]))
         plan_source = st.selectbox("Plan for the planning estimate", ["sweep", "anneal"], disabled=running,
                                    format_func=str.capitalize)
+        cfg, err = lib.settings()
+        if not err:
+            report_note(cfg)
         out = st.text_input("Output folder (optional, leave empty for R_OUTPUT_DIR)", disabled=running,
                             help="A short folder such as C:/runs/r20 keeps Windows and Excel path lengths safe.")
         args = (["reduced", str(orders), "--plan-source", plan_source]
