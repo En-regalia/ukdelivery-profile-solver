@@ -124,6 +124,10 @@ DATE_COL, KG_COL, PAL_COL, TEAM_COL, ROUTE_COL, AREA_COL = 8, 9, 10, 24, 32, 39
 POSTCODE_NAME = "dropoffPostCode"     # delivery postcode column, by header name (stops; see postcodes.py)
 STATE_NAME = "stateText"              # order state column, by header name
 CANCELLED_STATES = ["Cancelled"]      # left out of the planning estimate, before and after
+# Orders that went by pallet network before: the vehicle column (by header name) holds this name.
+# They are not a real route: left out of the actual routes, and counted as pallet network 'before'.
+VEHICLE_NAME = SETTINGS["data"].get("vehicle_column", "vehicleName")
+PALLET_VEHICLE = SETTINGS["data"].get("pallet_network_vehicle", "Pallet Network Vehicle")
 # Actual (before) figures: real routes by route ID from the orders file in CONSOLIDATED_PATH
 # (the file build_matrix reads), Cancelled dropped. Not set: the planning orders are used.
 EXTRA_TRUCKS_MAX = SETTINGS["report"].get("max_extra_vehicles", 3)   # extra 18t trucks tried on a day with fleet overflow
@@ -206,6 +210,8 @@ def load_orders(path, drop_cancelled=False):
     })
     o["postcode"] = (postcodes.norm_postcode(raw[cols[POSTCODE_NAME]]) if POSTCODE_NAME in cols else "")
     o["state"] = raw[cols[STATE_NAME]].str.strip() if STATE_NAME in cols else ""
+    if VEHICLE_NAME in cols:                       # no column: pallet network before is unknown
+        o["pallet_net"] = raw[cols[VEHICLE_NAME]].str.strip().str.casefold() == PALLET_VEHICLE.strip().casefold()
     print(f"Rows read: {len(o):,}")
     if drop_cancelled:
         cancelled = o["state"].isin(CANCELLED_STATES)
@@ -960,7 +966,8 @@ def simulate(label, wk, wo, plans, coords, depot_xy, extra_check=False):
             out["Vehicles"] += rows_b + rows_a
 
             # Actual routes for the day, split by whether the whole route fits a van
-            rt = before.groupby("route")[["kg", "pal"]].sum()
+            on_routes = before[~before["pallet_net"]] if "pallet_net" in before else before   # not pallet network
+            rt = on_routes.groupby("route")[["kg", "pal"]].sum()
             van_routes = int(sum(route_is_van(k, p) for k, p in zip(rt["kg"], rt["pal"])))
             vans_b, hgvs_b, t26_b = type_counts(veh_b)
             vans_a, hgvs_a, t26_a = type_counts(veh_a)
@@ -973,9 +980,9 @@ def simulate(label, wk, wo, plans, coords, depot_xy, extra_check=False):
 
             out["Daily"].append({
                 "Week": label, "Depot": depot, "Day": day,
-                "Routes before": before["route"].nunique(),
+                "Routes before": on_routes["route"].nunique(),
                 "Van routes before": van_routes,
-                "HGV routes before": before["route"].nunique() - van_routes,
+                "HGV routes before": on_routes["route"].nunique() - van_routes,
                 "Vehicles before": len(veh_b),
                 "Vans before": vans_b,
                 "HGVs before": hgvs_b,
@@ -1164,6 +1171,8 @@ def actual_route_rows(orders, coords, depot_xy):
     """
     rows = []
     o = orders[orders["day"].isin(DAYS)]
+    if "pallet_net" in o:
+        o = o[~o["pallet_net"]]                   # pallet network orders: not a vehicle route
     for (wk, depot, day, route), g in o.groupby(["wk", "depot", "day", "route"]):
         if depot not in depot_xy:
             continue
@@ -1460,6 +1469,10 @@ def main():
         print(f"\nActual routes from the orders file (CONSOLIDATED_PATH): {CONSOLIDATED_PATH}")
         raw_orders = load_orders(CONSOLIDATED_PATH, drop_cancelled=True)
         postcodes.add_stops(raw_orders, coords, "Raw orders")
+        pn = raw_orders[raw_orders["pallet_net"]] if "pallet_net" in raw_orders else raw_orders.iloc[:0]
+        print(f"Pallet network before ({VEHICLE_NAME} = {PALLET_VEHICLE!r}): {len(pn):,} orders, "
+              f"{pn['kg'].sum():,.0f} kg, not counted as routes" if len(pn) else
+              f"No pallet network orders before: no {VEHICLE_NAME} = {PALLET_VEHICLE!r} in the orders file")
     else:
         print("CONSOLIDATED_PATH not set or not a file: actual routes and 'before' figures use the planning orders "
               "(builder-consolidated), so real route counts may be low")

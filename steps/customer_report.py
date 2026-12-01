@@ -44,6 +44,8 @@ from settings import (SETTINGS, SETTINGS_PATH, CLOSING_DEPOTS, LOCKED_DEPOTS,
 R = SETTINGS["report"]
 C = SETTINGS["cost"]
 PALLET = "Pallet network"
+VEHICLE_COLUMN = SETTINGS["data"].get("vehicle_column", "vehicleName")
+PALLET_VEHICLE = SETTINGS["data"].get("pallet_network_vehicle", "Pallet Network Vehicle")
 BANDS = ["Bottom 10", "Middle 10", "Top 10"]
 ALL = "All depots"
 TYPES = ["Van", "HGV", "26t"]
@@ -98,7 +100,8 @@ def old_patterns(orders_all):
 class Measures:
     """Service and efficiency measures for one scope (all depots or one depot) and plan."""
 
-    def __init__(self, O, V, drops, D, patterns, n_weeks, O_before=None, actual=False):
+    def __init__(self, O, V, drops, D, patterns, n_weeks, O_before=None, actual=False, pn_before=None):
+        self.pn_before = pn_before          # real pallet network orders before (vehicle column), or None
         self.O, self.V, self.drops, self.D = O, V, drops, D
         self.O_before = O if O_before is None else O_before
         self.patterns, self.n_weeks, self.actual = patterns, n_weeks, actual
@@ -138,6 +141,17 @@ class Measures:
         real = plan == "Before" and self.actual     # actual routes: nothing was left over
         m["fleet_overflow_kg_week"] = np.nan if real else d[f"Over fleet {sfx} KG"].sum() / self.n_weeks
         m["routecap_overflow_kg_week"] = np.nan if real else d[f"Over route cap {sfx} KG"].sum() / self.n_weeks
+        if plan == "After":                 # areas in no plan, plus orders over the fleet or the route cap
+            m["pn_kg_week"] = (d["Pallet network KG"].sum() + d["Over fleet after KG"].sum()
+                               + d["Over route cap after KG"].sum()) / self.n_weeks if len(d) else 0.0
+        elif real:
+            pb = self.pn_before
+            if pb is not None and depot is not None:
+                pb = pb[pb["depot"] == depot]
+            m["pn_kg_week"] = (pb.loc[pb["day"].isin(DAYS), "kg"].sum() / self.n_weeks) if pb is not None else np.nan
+        else:
+            m["pn_kg_week"] = ((d["Over fleet before KG"].sum() + d["Over route cap before KG"].sum()) / self.n_weeks
+                               if len(d) else 0.0)
         return m
 
 
@@ -162,6 +176,8 @@ MEASURES = [  # key, label, kind (pct / num / int), decimals, plain explanation
      "Actual kg. After excludes the pallet network"),
     ("pal_week", "Pallets delivered by vehicle per week", "int", 0, "Excludes the pallet network"),
     ("km_week", "Route km per week", "int", 0, "Straight-line km, depot to each delivery postcode and back"),
+    ("pn_kg_week", "Pallet network kg per week", "int", 0,
+     "Weight sent by pallet network, not on vehicles. Before = orders on the 'Pallet Network Vehicle'"),
 ]
 
 
@@ -679,7 +695,7 @@ def month_budget(year, month):
     return annual / working_days(year) * working_days(year, month) if annual else None
 
 
-def monthly_view(V, D, O, weeks, actual):
+def monthly_view(V, D, O, weeks, actual, pn_before):
     """Before and after by calendar month, in the layout of the monthly KPI table: routes, deliveries,
     kg on vehicles and km; the pallet network (orders, pallets, kg); and the estimated cost.
 
@@ -708,6 +724,8 @@ def monthly_view(V, D, O, weeks, actual):
     d = months_col(D)
     po = O[(O["new_day"] == PALLET) & O["day"].isin(DAYS)] if len(O) else O
     po = months_col(po, "day")                       # orders sent to the pallet network by the plan
+    known_before = pn_before is not None and actual  # real routes: pallet network orders from the vehicle column
+    pb = months_col(pn_before[pn_before["day"].isin(DAYS)], "day") if known_before else None
     vs = C.get("vehicle_share", 0.7)
     months = [m for m in range(1, 13) if sample_days.get(m)]
     raw = {"Before": {}, "After": {}}
@@ -721,8 +739,11 @@ def monthly_view(V, D, O, weeks, actual):
                 pn = (len(pm) + dm["Over fleet after orders"].sum() + dm["Over route cap after orders"].sum(),
                       pm["pal"].sum() + dm["Over fleet after pallets"].sum() + dm["Over route cap after pallets"].sum(),
                       pm["kg"].sum() + dm["Over fleet after KG"].sum() + dm["Over route cap after KG"].sum())
-            elif actual:
-                pn = (np.nan, np.nan, np.nan)   # real routes: the orders file does not say what went by pallet network
+            elif actual and not known_before:
+                pn = (np.nan, np.nan, np.nan)   # no vehicle column: what went by pallet network is unknown
+            elif known_before:
+                bm = pb[pb["Month"] == m]
+                pn = (len(bm), bm["pal"].sum(), bm["kg"].sum())
             else:
                 pn = (dm["Over fleet before orders"].sum() + dm["Over route cap before orders"].sum(), np.nan,
                       dm["Over fleet before KG"].sum() + dm["Over route cap before KG"].sum())
@@ -789,10 +810,12 @@ def monthly_view(V, D, O, weeks, actual):
              (f"Pallet network cost = pallets x {cur}{rate:,.0f} per pallet ([cost] pallet_rate). All costs are "
               "estimates, not quotes." if rate else "No pallet_rate in settings.toml [cost], so the pallet "
               "network cost is empty.")]
-    if actual:
-        notes.append("Before pallet network is blank: before is the real routes, and the orders file does not say "
-                     "what went by pallet network. So 'Total cost' before is the vehicles only, and its change "
-                     "includes the whole pallet network cost after.")
+    if actual and not known_before:
+        notes.append(f"Before pallet network is blank: the orders file has no {VEHICLE_COLUMN} column. So 'Total "
+                     "cost' before is the vehicles only, and its change includes the whole pallet network cost after.")
+    elif actual:
+        notes.append(f"Pallet network before = orders whose {VEHICLE_COLUMN} is '{PALLET_VEHICLE}' in the orders "
+                     "file; they are not counted as routes.")
     elif len(D):
         notes.append("Before pallet network pallets and cost are blank: only kg and orders are kept for 'before'.")
     if missing:
@@ -816,6 +839,10 @@ def build(run_dir, stamp, band_of, vehicles, orders_sim, daily, orders_all, plan
         V = pd.concat([V[V["Plan"] == "After"], pd.DataFrame(actual_vehicles(actual_routes, actual_orders))],
                       ignore_index=True)
         O_before = actual_orders.rename(columns={"wk": "Week"})
+        pn_before = O_before[O_before["pallet_net"]] if "pallet_net" in O_before else None
+        O_before = O_before[~O_before["pallet_net"]] if "pallet_net" in O_before else O_before
+    if not actual:
+        pn_before = None
     O = orders_sim.copy()
     D = pd.DataFrame(daily)
     weeks = sorted(band_of)
@@ -823,7 +850,7 @@ def build(run_dir, stamp, band_of, vehicles, orders_sim, daily, orders_all, plan
     n_days = n_weeks * len(DAYS)
     drops = drop_table(V)
     patterns = old_patterns(orders_all)
-    M = Measures(O, V, drops, D, patterns, n_weeks, O_before, actual)
+    M = Measures(O, V, drops, D, patterns, n_weeks, O_before, actual, pn_before)
     mb, ma = M.get("Before"), M.get("After")
     cost, cost_method = cost_rows(mb, ma, weeks)
     extra = extra_vehicle_table(D, [(w, d) for w in weeks for d in DAYS])
@@ -878,6 +905,9 @@ def build(run_dir, stamp, band_of, vehicles, orders_sim, daily, orders_all, plan
                      "Drops per vehicle before": round(b["drops_veh"], 1) if pd.notna(b["drops_veh"]) else None,
                      "Drops per vehicle after": round(a["drops_veh"], 1) if pd.notna(a["drops_veh"]) else None,
                      "Fill before": b["fill"], "Fill after": a["fill"],
+                     "Pallet network kg per week before": (round(b["pn_kg_week"]) if pd.notna(b["pn_kg_week"])
+                                                           else None),
+                     "Pallet network kg per week after": round(a["pn_kg_week"]),
                      "Extra vehicles needed (after)": need,
                      "Sent to pallet network (fleet, sample)": sent,
                      f"Cheaper: {C.get('currency', '£')}{PALLET_RATE:,.0f}/pallet or "
@@ -916,7 +946,7 @@ def build(run_dir, stamp, band_of, vehicles, orders_sim, daily, orders_all, plan
     # ---- 1b. Monthly view ----
     s = Sheet(wb, "Monthly view", tab="2E7D32")
     s.title("Month by month: before and after")
-    (mv_b, mv_a, mv_c), mv_notes = monthly_view(V, D, O, weeks, actual)
+    (mv_b, mv_a, mv_c), mv_notes = monthly_view(V, D, O, weeks, actual, pn_before)
     cur = C.get("currency", "£")
     fmts = {k: "#,##0" for k in VEH_ROWS + PN_ROWS}
     fmts.update({k: f'"{cur}"#,##0' for k in COST_ROWS})

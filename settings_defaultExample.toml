@@ -21,6 +21,11 @@
 # Date the order data was extracted. Shown on the customer summary so readers know how
 # current the figures are. Read by: customer_report.py
 source_date = "2026-11-01"
+# Orders that went by pallet network: the orders file's vehicle column (by header name) holds this
+# name. They are counted as pallet network 'before', not as a route.
+# Read by: planning_estimate.py, customer_report.py
+vehicle_column = "vehicleName"
+pallet_network_vehicle = "Pallet Network Vehicle"
 
 
 # -------------------------------------------------------------------------------------
