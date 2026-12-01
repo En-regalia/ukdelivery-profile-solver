@@ -726,8 +726,12 @@ def monthly_view(V, D, O, weeks, actual, pn_before, depot=None):
         return df.assign(Month=[month_of(w, x) for w, x in zip(df["Week"], df[day_col])]) if len(df) else \
             df.assign(Month=pd.Series(dtype=int))
 
-    sample_days = pd.Series([d.month for d in dates]).value_counts().to_dict()
     v = months_col(V)
+    # Sample days = weekdays of the sample weeks that have deliveries (all depots, before), so a bank holiday
+    # or a day missing from the orders file is not counted as a day with nothing delivered.
+    worked = v[v["Plan"] == "Before"][["Week", "Day", "Month"]].drop_duplicates()
+    sample_days = (worked["Month"].value_counts().to_dict() if len(worked)
+                   else pd.Series([d.month for d in dates]).value_counts().to_dict())
     d = months_col(D)
     po = O[(O["new_day"] == PALLET) & O["day"].isin(DAYS)] if len(O) else O
     po = months_col(po, "day")                       # orders sent to the pallet network by the plan
@@ -816,7 +820,7 @@ def monthly_view(V, D, O, weeks, actual, pn_before, depot=None):
     cur = C.get("currency", "£")
     has_cost = any(month_budget(year, m) for m in months)
     notes = [f"Only the {len(weeks)} sample weeks are planned. Each month is the sample days in it, scaled up to "
-             f"that month's working days in {year} (working days / sample days). The figures are estimates for "
+             f"that month's working days in {year} (working days / sample days with deliveries, so days missing from the orders file or bank holidays do not pull a month down). The figures are estimates for "
              "comparing before and after; the sample takes the lightest, middle and busiest weeks.",
              "Routes = vehicles out (one vehicle on one day). Deliveries = orders on vehicles. KG delivered = kg on "
              "vehicles. KM = straight-line route km, as on the summary.",
