@@ -44,6 +44,18 @@ locked = []
 #          planning_estimate.py, customer_report.py
 closing = ["Solihull"]
 
+# Close depots in stages (optional). Each inner list is one stage, in order. Stage 1 closes the
+# first depots: their areas move to the active depots, while depots closing later keep exactly
+# their own areas and take none. Stage 2 then closes the next ones; areas moved in stage 1 keep
+# their stage 1 depot (each area moves once). Every depot listed here counts as closing.
+# The Depot_assignment workbook gets a Stage column (filter on it), a "Changes by stage" sheet and
+# a stage summary; DEPOT_OUT is the final stage, and <DEPOT_OUT>_stage1.csv is stage 1 on its own.
+# Only used with [assignment] method = "preference". Leave empty ( [] ) to close all at once.
+# A closing cover depot (Bristol) has no cover role: no "driving past" test, cover_always unused.
+# Read by: steps/assign_depot.py
+closing_stages = []
+# closing_stages = [["Bristol Outbase"], ["Solihull"]]
+
 # Team code (7 digits, from the orders file) -> depot name.
 # Read by: planning_estimate.py (orders file), Matrix/current_depot.py
 [depots.team_codes]

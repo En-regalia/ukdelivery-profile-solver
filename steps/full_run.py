@@ -15,6 +15,22 @@ def step(title, fn):
     fn()                           # an exception or SystemExit stops the run here
 
 
+def copy_assignment(assign_depot, folder):
+    """Copy this run's depot assignment outputs (workbook, coverage map, depot files) into the run folder,
+    so the app and anyone opening the run folder find them with the run."""
+    import shutil
+    out = assign_depot.DEPOT_OUT
+    files = [f for f in out.parent.glob(f"*_{assign_depot.RUN_STAMP}.*")]
+    files += [f for f in out.parent.glob(f"{out.stem}*{out.suffix}")]      # DEPOT_OUT and its _stageN files
+    folder.mkdir(parents=True, exist_ok=True)
+    for f in files:
+        try:
+            shutil.copy2(f, folder / f.name)
+        except OSError as e:
+            print(f"Not copied to the run folder: {f.name} ({e})")
+    print(f"Depot assignment copied to: {folder}")
+
+
 def main():
     load_dotenv(Path(__file__).resolve().parents[1] / ".env")   # read .env before any script reads its settings
 
@@ -81,6 +97,8 @@ def main():
         print("Depot assignment skipped.")
     else:
         step("1. Depot assignment", steps.assign_depot.main)
+        if out_dir:
+            copy_assignment(steps.assign_depot, out_dir / "Assignment")
 
     step("2. Build matrix", steps.build_matrix.main)
 

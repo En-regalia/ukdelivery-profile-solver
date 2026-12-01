@@ -131,6 +131,11 @@ DEPOT_CODES = TEAM_CODES  # team code -> depot, settings.toml [depots.team_codes
 PALLET = "Pallet network"
 
 AUTO = SETTINGS["planning"]["auto"]  # True = unattended: use the most recent run without asking
+# NO_PROMPTS=1 (main.py with options, or the app): never wait for typing. Orders = CONSOLIDATED_PATH,
+# newest run, plan source from PLAN_SOURCE (anneal or sweep, default sweep).
+NO_PROMPTS = os.getenv("NO_PROMPTS", "").strip() == "1"
+if NO_PROMPTS:
+    AUTO = True
 
 # ---- Choose Anneal File run --------------------------------------------------------------
 def ask_path(prompt):
@@ -269,6 +274,14 @@ def choose_planning_source():
     """Planning step only: anneal or sweep output. Waits for a valid answer (no default)."""
     if SWEEP_FOLDER is None:
         raise SystemExit("S_OUTPUT_DIR is not set in .env, so sweep runs cannot be chosen")
+    preset = (os.getenv("PLAN_SOURCE") or ("sweep" if NO_PROMPTS else "")).strip().lower()
+    if preset:
+        if preset not in ("anneal", "sweep", "1", "2"):
+            raise SystemExit(f"PLAN_SOURCE must be anneal or sweep, not {preset!r}")
+        print(f"Plan source: {'anneal' if preset in ('anneal', '1') else 'sweep'} (chosen before the start)")
+        if preset in ("anneal", "1"):
+            return choose_run(ANNEAL_FOLDER, "anneal")
+        return choose_run(SWEEP_FOLDER, "sweep")
     while True:
         choice = input("Plan source: 1 = Anneal, 2 = Sweep: ").strip()
         if choice == "1":
@@ -293,6 +306,8 @@ def choose_orders_path():
     if not CONSOLIDATED_PATH:
         return check_csv(ask_path("Please enter path to raw csv file: "))
     print(f"\nOrders csv file: {CONSOLIDATED_PATH}")
+    if NO_PROMPTS:
+        return check_csv(CONSOLIDATED_PATH)
     answer = timed_input(f"Press Enter to use it, or type another path "
                          f"(used after {PROMPT_SECONDS} seconds): ", PROMPT_SECONDS, "")
     if answer == "":
@@ -1032,7 +1047,7 @@ def route_rows(label, res, actual=()):
                 for _, r in g.iterrows():
                     rows.append({"Week": label, "Depot": depot, "Day": day, "Route": int(r["Vehicle"]),
                                  "Type": r["Type"], "Weight": int(r["KG"]), "Pallets": r["Pallets"],
-                                 "Drops": int(r["Drops"]),
+                                 "Drops": int(r["Drops"]), "Areas": r["Areas"],
                                  "Route km": r["Route km"], "Stop km": r["Stop km"],
                                  "Over van 500 km": bool(r["Over van 500 km"]),
                                  "Areas without grid ref": int(r["Areas without grid ref"]),

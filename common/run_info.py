@@ -50,9 +50,14 @@ def pick_raw_file(folder=None):
     """The raw export in data/raw: the only .csv there, or the one the user picks from a numbered list.
     Stops with a clear message when there is none."""
     folder = Path(folder or ORDERS_DIR / "raw")
-    files = sorted((f for f in folder.glob("*") if f.is_file() and f.suffix.lower() in RAW_EXTS
-                    and not f.name.startswith(("~$", ".~lock", "."))),
-                   key=lambda f: f.stat().st_mtime, reverse=True)
+    preset = env_path("RAW_FILE")              # main.py consolidate --raw <file>, or the app: no prompt
+    if preset:
+        chosen = Path(preset) if Path(preset).is_absolute() else folder / preset
+        if not chosen.is_file():
+            raise SystemExit(f"Raw data file not found: {chosen}")
+        print(f"Raw data file: {chosen.name}")
+        return chosen
+    files = raw_files(folder)
     if not files:
         raise SystemExit(f"No raw data file found. Put the raw export (.csv) in:\n    {folder}")
     if len(files) == 1:
@@ -75,6 +80,16 @@ def pick_raw_file(folder=None):
             print(f"Raw data file: {chosen.name}")
             return chosen
         print("Not a number on the list, try again.")
+
+
+def raw_files(folder=None):
+    """The raw exports in data/raw, newest first (for the app's file list)."""
+    folder = Path(folder or ORDERS_DIR / "raw")
+    if not folder.is_dir():
+        return []
+    return sorted((f for f in folder.glob("*") if f.is_file() and f.suffix.lower() in RAW_EXTS
+                   and not f.name.startswith(("~$", ".~lock", "."))),
+                  key=lambda f: f.stat().st_mtime, reverse=True)
 
 
 def volume_orders_dir():

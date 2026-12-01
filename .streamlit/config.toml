@@ -1,0 +1,12 @@
+# Settings for the app (streamlit run app.py)
+[browser]
+gatherUsageStats = false      # send nothing to Streamlit
+
+[client]
+toolbarMode = "minimal"       # no Deploy button
+
+[server]
+address = "localhost"         # only this computer can open the app
+
+[theme]
+primaryColor = "#1f5fa8"

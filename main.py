@@ -1,19 +1,29 @@
-"""Start here: shows a menu in the terminal and runs the chosen job.
+"""Start here: runs a job from a menu in the terminal, from options on the command line, or from the app.
 
 Run from the project root (the folder this file is in):
-    python main.py
+    python main.py                      menu in the terminal, the steps ask their questions as before
+    streamlit run app.py                the app (or double-click Start_app.bat), which starts the jobs below
+
+With options, nothing is asked while the job runs (the app starts jobs this way):
+    python main.py full --matrix built [--skip-assignment] [--plan-source sweep]
+    python main.py reduced data/volume_reduction/20Rand_11-30_14-05.csv [--baseline <run folder>] [--out <folder>]
+    python main.py consolidate [--raw <file in data/raw>]
 
 Every script lives in common/, steps/ or tools/. Starting from here puts the project root on the
 import path, so `import settings`, `common.matrix_common` and `steps.planning_estimate` all resolve.
 One job runs per start: each job sets its own output folders before the scripts load, so start
 main.py again for the next one.
 """
+import argparse
+import os
 import runpy
 import sys
+import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
+os.chdir(ROOT)                         # .env and settings.toml are found from the project root
 
 
 def full_run():
@@ -21,8 +31,10 @@ def full_run():
     full_run.main()
 
 
-def reduced_run():
-    runpy.run_path(str(ROOT / "steps" / "reduced_run.py"), run_name="__main__")   # asks for the orders file
+def reduced_run(argv=()):
+    # reduced_run.py reads its own arguments; with none it asks for the orders file
+    sys.argv = [str(ROOT / "steps" / "reduced_run.py"), *argv]
+    runpy.run_path(str(ROOT / "steps" / "reduced_run.py"), run_name="__main__")
 
 
 def consolidate_raw():
@@ -56,7 +68,61 @@ def choose():
         print("Not on the list, try again.")
 
 
+def parse_args(argv):
+    p = argparse.ArgumentParser(description="Run a planning job without questions in the terminal.")
+    sub = p.add_subparsers(dest="job", required=True)
+    f = sub.add_parser("full", help="depot assignment, matrix, anneal, sweep, planning estimate")
+    f.add_argument("--matrix", default="built",
+                   help='"built" (MATRIX_OUT, rebuilt in step 2), "current" (MATRIX_CURRENT) or a file path')
+    f.add_argument("--skip-assignment", action="store_true", help="keep the existing depot assignment file")
+    f.add_argument("--plan-source", choices=["sweep", "anneal"], default="sweep",
+                   help="plan the planning estimate uses (default sweep)")
+    r = sub.add_parser("reduced", help="rerun on a reduced-volume orders file")
+    r.add_argument("orders", help="reduced orders CSV in data/volume_reduction")
+    r.add_argument("--baseline", help="full-volume run folder or Example_weeks_*.xlsx to compare against")
+    r.add_argument("--out", help="output folder (default R_OUTPUT_DIR/Run_<MM-DD_HH-MM>)")
+    r.add_argument("--plan-source", choices=["sweep", "anneal"], default="sweep")
+    c = sub.add_parser("consolidate", help="consolidate the raw export in data/raw")
+    c.add_argument("--raw", help="raw file name in data/raw (or a full path); default: the only one there")
+    return p.parse_args(argv)
+
+
+def run_with_options(argv):
+    """Job chosen on the command line: answers go in through the environment, so no step waits."""
+    a = parse_args(argv)
+    os.environ["NO_PROMPTS"] = "1"
+    os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+    if a.job == "full":
+        os.environ["MATRIX_CHOICE"] = a.matrix
+        os.environ["SKIP_ASSIGNMENT"] = "1" if a.skip_assignment else "0"
+        os.environ["PLAN_SOURCE"] = a.plan_source
+        job, args = full_run, ()
+    elif a.job == "reduced":
+        os.environ["PLAN_SOURCE"] = a.plan_source
+        extra = [a.orders] + (["--baseline", a.baseline] if a.baseline else []) + (["--out", a.out] if a.out else [])
+        job, args = reduced_run, (extra,)
+    else:
+        if a.raw:
+            os.environ["RAW_FILE"] = a.raw
+        job, args = consolidate_raw, ()
+    print(f"Job: {a.job}  ({' '.join(argv)})", flush=True)
+    try:
+        job(*args)
+    except SystemExit as e:
+        if e.code not in (None, 0):
+            print(f"\nJOB STOPPED: {e.code}" if isinstance(e.code, str) else "\nJOB STOPPED", flush=True)
+            raise SystemExit(1)
+    except BaseException:
+        traceback.print_exc()
+        print("\nJOB FAILED (error above)", flush=True)
+        raise SystemExit(1)
+    print("\nJOB FINISHED", flush=True)
+
+
 def main():
+    if len(sys.argv) > 1:
+        run_with_options(sys.argv[1:])
+        return
     job = choose()
     if job is None:
         print("Nothing run.")

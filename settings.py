@@ -37,7 +37,12 @@ def depot_list(key):
 
 ACTIVE_DEPOTS = depot_list("active")
 LOCKED_DEPOTS = depot_list("locked")
-CLOSING_DEPOTS = depot_list("closing")
+# Closing in stages (optional): [depots] closing_stages = [["Bristol Outbase"], ["Solihull"]]
+# closes Bristol first (stage 1), then Solihull (stage 2). Every depot in it counts as closing.
+CLOSING_STAGES = [[d.strip() for d in stage if d.strip()]
+                  for stage in SETTINGS["depots"].get("closing_stages", []) if stage]
+CLOSING_DEPOTS = depot_list("closing") + [d for stage in CLOSING_STAGES for d in stage
+                                          if d not in depot_list("closing")]
 TEAM_CODES = {str(k): v for k, v in SETTINGS["depots"].get("team_codes", {}).items()}
 
 

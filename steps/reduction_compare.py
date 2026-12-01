@@ -110,6 +110,19 @@ def change_cols(base, red):
 def compare(reduced_xlsx, baseline_xlsx, out_dir, stamp=None):
     """Write Reduction_comparison_<stamp>.xlsx in out_dir. Returns its path."""
     stamp = stamp or datetime.now().strftime("%m-%d_%H-%M")
+    summary, by_day, notes = comparison_tables(reduced_xlsx, baseline_xlsx)
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"Reduction_comparison_{stamp}.xlsx"
+    with pd.ExcelWriter(out) as xl:
+        summary.to_excel(xl, sheet_name="Summary", index=False)
+        by_day.to_excel(xl, sheet_name="By day", index=False)
+        notes.to_excel(xl, sheet_name="Notes", index=False)
+    return out
+
+
+def comparison_tables(reduced_xlsx, baseline_xlsx):
+    """(Summary, By day, Notes) tables: the comparison without writing it (the app shows these)."""
     red = read_run(reduced_xlsx)
     base = read_run(baseline_xlsx) if baseline_xlsx else None
     red_weeks = sorted(red["Week"].unique())
@@ -162,15 +175,7 @@ def compare(reduced_xlsx, baseline_xlsx, out_dir, stamp=None):
                   "estimate's Daily and Routes sheets. Orders = drops on vehicles (pallet network not counted). "
                   "Busiest day = the weekday with the most vehicles on average."),
     ], columns=["Item", "Value"])
-
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out = out_dir / f"Reduction_comparison_{stamp}.xlsx"
-    with pd.ExcelWriter(out) as xl:
-        summary.to_excel(xl, sheet_name="Summary", index=False)
-        by_day.to_excel(xl, sheet_name="By day", index=False)
-        notes.to_excel(xl, sheet_name="Notes", index=False)
-    return out
+    return summary, by_day, notes
 
 
 def main(argv=None):
