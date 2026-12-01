@@ -424,7 +424,9 @@ class Sheet:
     def gap(self, n=1):
         self.row += n
 
-    def table(self, df, pct=(), num1=(), num2=(), money=(), heading=None):
+    def table(self, df, pct=(), num1=(), num2=(), money=(), heading=None, row_formats=None):
+        """row_formats: {first-column value: number format} for tables whose rows differ in kind
+        (e.g. the monthly view: counts, kg and money in one table)."""
         if heading:
             c = self.ws.cell(self.row, 1, heading)
             c.font = Font(bold=True, size=11)
@@ -448,7 +450,12 @@ class Sheet:
                 if isinstance(val, np.generic):
                     val = val.item()
                 c = self.ws.cell(self.row, j, val)
-                if col in pct:
+                rf = row_formats.get(rec[0]) if row_formats and j > 1 else None
+                if isinstance(val, str) and val == "-":
+                    c.alignment = Alignment(horizontal="right")
+                elif rf and isinstance(val, (int, float)):
+                    c.number_format = rf
+                elif col in pct:
                     c.number_format = "0.0%"
                 elif col in money:
                     c.number_format = cur
@@ -654,6 +661,146 @@ def settings_rows(d=None, prefix=""):
     return rows
 
 
+# ---- Monthly view --------------------------------------------------------------------------------
+VEH_ROWS = ["Total routes", "Deliveries", "Total KG delivered", "Total KM"]
+PN_ROWS = ["Pallet network deliveries", "Pallet network pallets", "Pallet network KG"]
+COST_ROWS = ["Operating cost", "Operating cost per load", "Operating cost per delivery", "Operating cost per KG",
+             "Pallet network cost", "Pallet network cost per KG", "Total cost (vehicles + pallet network)",
+             "Total cost per KG (all KG)"]
+MONTH_ROWS = VEH_ROWS + PN_ROWS + COST_ROWS
+
+
+def month_budget(year, month):
+    """The month's delivery budget ([cost] monthly figure, or annual_total split by working days), or None."""
+    if C.get("mode", "annual") == "monthly":
+        v = C.get("monthly", {}).get(calendar.month_abbr[month], 0)
+        return v or None
+    annual = C.get("annual_total", 0)
+    return annual / working_days(year) * working_days(year, month) if annual else None
+
+
+def monthly_view(V, D, O, weeks, actual):
+    """Before and after by calendar month, in the layout of the monthly KPI table: routes, deliveries,
+    kg on vehicles and km; the pallet network (orders, pallets, kg); and the estimated cost.
+
+    Only the sample weeks are planned, so each month is the sample days that fall in it, scaled up to the
+    month's working days in the budget year (working days / sample days). A month with no sample day shows
+    "-" and the total covers the months that have data.
+    Vehicle cost: before = the month's budget; after = budget x (vehicle_share x routes ratio + rest x km
+    ratio), as on Detail - Cost. Pallet network cost = pallets x [cost] pallet_rate.
+    Pallet network after = orders whose area is in no plan or that did not fit the fleet or the route cap.
+    Returns ([before, after, change] DataFrames with Measure, Jan..Dec, Total), notes."""
+    dates = sample_dates(weeks)
+    year = int(C.get("budget_year") or dates[0].year)
+    day_no = {d: i + 1 for i, d in enumerate(DAYS)}
+    rate = C.get("pallet_rate", 0) or 0
+
+    def month_of(week, day):
+        y, w = str(week).split("-W")
+        return date.fromisocalendar(int(y), int(w), day_no[day]).month
+
+    def months_col(df, day_col="Day"):
+        return df.assign(Month=[month_of(w, x) for w, x in zip(df["Week"], df[day_col])]) if len(df) else \
+            df.assign(Month=pd.Series(dtype=int))
+
+    sample_days = pd.Series([d.month for d in dates]).value_counts().to_dict()
+    v = months_col(V)
+    d = months_col(D)
+    po = O[(O["new_day"] == PALLET) & O["day"].isin(DAYS)] if len(O) else O
+    po = months_col(po, "day")                       # orders sent to the pallet network by the plan
+    vs = C.get("vehicle_share", 0.7)
+    months = [m for m in range(1, 13) if sample_days.get(m)]
+    raw = {"Before": {}, "After": {}}
+    for m in months:
+        scale = working_days(year, m) / sample_days[m]
+        dm = d[d["Month"] == m]
+        pm = po[po["Month"] == m]
+        for plan in raw:
+            x = v[(v["Plan"] == plan) & (v["Month"] == m)]
+            if plan == "After":
+                pn = (len(pm) + dm["Over fleet after orders"].sum() + dm["Over route cap after orders"].sum(),
+                      pm["pal"].sum() + dm["Over fleet after pallets"].sum() + dm["Over route cap after pallets"].sum(),
+                      pm["kg"].sum() + dm["Over fleet after KG"].sum() + dm["Over route cap after KG"].sum())
+            elif actual:
+                pn = (np.nan, np.nan, np.nan)   # real routes: the orders file does not say what went by pallet network
+            else:
+                pn = (dm["Over fleet before orders"].sum() + dm["Over route cap before orders"].sum(), np.nan,
+                      dm["Over fleet before KG"].sum() + dm["Over route cap before KG"].sum())
+            q = {"Total routes": len(x), "Deliveries": x["Drops"].sum(), "Total KG delivered": x["KG"].sum(),
+                 "Total KM": x["Route km"].sum(), "Pallet network deliveries": pn[0],
+                 "Pallet network pallets": pn[1], "Pallet network KG": pn[2]}
+            raw[plan][m] = {k: val * scale for k, val in q.items()}
+        b, a = raw["Before"][m], raw["After"][m]
+        budget = month_budget(year, m)
+        if budget:
+            ratio = (vs * (a["Total routes"] / b["Total routes"] if b["Total routes"] else 1)
+                     + (1 - vs) * (a["Total KM"] / b["Total KM"] if b["Total KM"] else 1))
+            b["Operating cost"], a["Operating cost"] = budget, budget * ratio
+
+    def costs(q):
+        """Cost rows from the quantities (and Operating cost, if a budget is set)."""
+        op = q.get("Operating cost", np.nan)
+        pn = q["Pallet network pallets"] * rate if rate else np.nan
+
+        def div(x, y):
+            return x / y if y and pd.notna(x) and pd.notna(y) else np.nan
+        total = op + (pn if pd.notna(pn) else 0) if pd.notna(op) else np.nan
+        all_kg = q["Total KG delivered"] + (q["Pallet network KG"] if pd.notna(q["Pallet network KG"]) else 0)
+        return {"Operating cost": op, "Operating cost per load": div(op, q["Total routes"]),
+                "Operating cost per delivery": div(op, q["Deliveries"]),
+                "Operating cost per KG": div(op, q["Total KG delivered"]),
+                "Pallet network cost": pn, "Pallet network cost per KG": div(pn, q["Pallet network KG"]),
+                "Total cost (vehicles + pallet network)": total, "Total cost per KG (all KG)": div(total, all_kg)}
+
+    tables = {}
+    for plan, data in raw.items():
+        cols = {}
+        for m in range(1, 13):
+            q = data.get(m)
+            cols[calendar.month_abbr[m]] = ([q[k] for k in VEH_ROWS + PN_ROWS] + list(costs(q).values())
+                                            if q else [np.nan] * len(MONTH_ROWS))
+        tot = {k: (sum(data[m][k] for m in months) if months else np.nan) for k in VEH_ROWS + PN_ROWS}
+        if months and all("Operating cost" in data[m] for m in months):
+            tot["Operating cost"] = sum(data[m]["Operating cost"] for m in months)
+        cols["Total"] = [tot[k] for k in VEH_ROWS + PN_ROWS] + list(costs(tot).values())
+        tables[plan] = pd.DataFrame(cols, index=MONTH_ROWS).astype(float)
+    tables["Change"] = tables["After"] - tables["Before"]
+    total_name = "Total PA" if len(months) == 12 else f"Total ({len(months)} months)"
+    out = []
+    for t in tables.values():
+        t = t.astype(object)
+        for m in range(1, 13):
+            if m not in months:
+                t[calendar.month_abbr[m]] = "-"          # no sample day in that month
+        out.append(t.rename(columns={"Total": total_name}).rename_axis("Measure").reset_index())
+    missing = [calendar.month_name[m] for m in range(1, 13) if m not in months]
+    cur = C.get("currency", "£")
+    has_cost = any(month_budget(year, m) for m in months)
+    notes = [f"Only the {len(weeks)} sample weeks are planned. Each month is the sample days in it, scaled up to "
+             f"that month's working days in {year} (working days / sample days). The figures are estimates for "
+             "comparing before and after; the sample takes the lightest, middle and busiest weeks.",
+             "Routes = vehicles out (one vehicle on one day). Deliveries = orders on vehicles. KG delivered = kg on "
+             "vehicles. KM = straight-line route km, as on the summary.",
+             "Pallet network after = orders whose postcode area is in no depot's plan, plus orders that did not fit "
+             "the fleet or were over the route cap.",
+             (f"Operating cost: before = the month's delivery budget ([cost] in settings.toml); after = that budget x "
+              f"({vs:.0%} x routes ratio + {1 - vs:.0%} x km ratio). Cost per load = operating cost / routes."
+              if has_cost else "No delivery budget in settings.toml [cost], so the operating cost rows are empty."),
+             (f"Pallet network cost = pallets x {cur}{rate:,.0f} per pallet ([cost] pallet_rate). All costs are "
+              "estimates, not quotes." if rate else "No pallet_rate in settings.toml [cost], so the pallet "
+              "network cost is empty.")]
+    if actual:
+        notes.append("Before pallet network is blank: before is the real routes, and the orders file does not say "
+                     "what went by pallet network. So 'Total cost' before is the vehicles only, and its change "
+                     "includes the whole pallet network cost after.")
+    elif len(D):
+        notes.append("Before pallet network pallets and cost are blank: only kg and orders are kept for 'before'.")
+    if missing:
+        notes.append(f"- = no sample days in that month ({', '.join(missing)}). The total covers the "
+                     f"{len(months)} months with data.")
+    return out, notes
+
+
 # ---- Build ---------------------------------------------------------------------------------------------
 def build(run_dir, stamp, band_of, vehicles, orders_sim, daily, orders_all, plan_source,
           actual_routes=None, actual_orders=None):
@@ -765,6 +912,22 @@ def build(run_dir, stamp, band_of, vehicles, orders_sim, daily, orders_all, plan
         s.text(line, italic=True)
     s.ws.column_dimensions["A"].width = 48
     s.finish()
+
+    # ---- 1b. Monthly view ----
+    s = Sheet(wb, "Monthly view", tab="2E7D32")
+    s.title("Month by month: before and after")
+    (mv_b, mv_a, mv_c), mv_notes = monthly_view(V, D, O, weeks, actual)
+    cur = C.get("currency", "£")
+    fmts = {k: "#,##0" for k in VEH_ROWS + PN_ROWS}
+    fmts.update({k: f'"{cur}"#,##0' for k in COST_ROWS})
+    fmts.update({k: f'"{cur}"0.000' for k in COST_ROWS if k.endswith("per KG") or k.endswith("(all KG)")})
+    s.table(mv_b, heading="Before", row_formats=fmts)
+    s.table(mv_a, heading="After", row_formats=fmts)
+    s.table(mv_c, heading="Change (after - before)", row_formats=fmts)
+    for line in mv_notes:
+        s.text(line, italic=True)
+    s.finish(freeze="B1")
+    s.ws.column_dimensions["A"].width = 30
 
     # ---- 2. Summary by band ----
     s = Sheet(wb, "Summary", tab="1F4E79")

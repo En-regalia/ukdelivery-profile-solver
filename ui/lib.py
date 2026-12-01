@@ -330,7 +330,9 @@ def fmt_value(v, number_format):
         return f"{v:.1%}" if ".0" in f else f"{v:.0%}"
     if "£" in f or '"' in f:
         cur = re.search(r'"([^"]*)"', f)
-        return f"{cur.group(1) if cur else ''}{v:,.3f}" if v >= 0 else f"-{cur.group(1) if cur else ''}{-v:,.3f}"
+        sym = cur.group(1) if cur else ""
+        dec = len(f.split(".", 1)[1].rstrip("_);-")) if "." in f else 0    # decimals the format shows
+        return f"{sym}{v:,.{dec}f}" if v >= 0 else f"-{sym}{-v:,.{dec}f}"
     if f.startswith("+"):
         return f"{v:+,.1f}"
     if f == "#,##0.00":
