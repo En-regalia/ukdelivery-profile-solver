@@ -12,6 +12,8 @@ Objective, summed over every sample week and depot:
   - vehicles above the depot's fleet cap (hard: large penalty)
   - kg spread above the anneal's 5% tolerance (soft)
   - km proxy: 2 x straight-line distance to the depot x visits per week
+  - fill: truck space below the [fill] target on each day (fill_pen), so a day does not end
+    on a near-empty truck
 The search uses fast proxies (vehicles from kg and pallets; km from visits).
 The final comparison re-runs the real packing and route km (planning_estimate.simulate)
 for the Before and After plans, so the reported figures are not proxies.
@@ -64,6 +66,7 @@ V_OVER = SW["v_over"]
 CAP_PEN = SW["cap_pen"]
 KG_PEN = SW["kg_pen"]
 KM_W = SW["km_w"]
+FILL_PEN = float(SW.get("fill_pen", 50.0))   # per truck's worth of space below the [fill] target, per day
 
 MAKE_MAPS = SW["make_maps"]
 
@@ -130,9 +133,12 @@ def evaluate(pat, D):
     avg = kg.mean(axis=1)
     kg_spread = np.where(avg > 0, (kg.max(axis=1) - kg.min(axis=1)) / np.where(avg > 0, avg, 1), 0)
     km = D["weeks"] * (2 * D["dist"] * D["N_DAYS"][pat] * D["active"]).sum()
+    # fill: space below the fill target on each week-day, in trucks (a near-empty last truck costs most)
+    loads = np.maximum(kg / HGV["kg"], pal / HGV["pallets"])
+    fill_gap = np.maximum(0, PE.FILL_TARGET * np.ceil(loads) - loads).sum()
     return (V_SPREAD * spread_v.sum() + V_OVER * np.maximum(0, spread_v - SPREAD_VEH).sum()
             + CAP_PEN * over + KG_PEN * np.maximum(0, kg_spread - SPREAD_TOL).sum()
-            + KM_W * km)
+            + KM_W * km + FILL_PEN * fill_gap)
 
 
 def sweep_depot(D):
@@ -169,16 +175,21 @@ def week_metrics(label, res, plan_name):
         vehs = g.set_index("Day")["Vehicles after"].reindex(DAYS).fillna(0).astype(int)
         kgs = g.set_index("Day")["KG after"].reindex(DAYS).fillna(0)
         cap = TRUCK_CAP.get(depot)
-        km = 0.0
+        km, fill, under = 0.0, None, 0
         if not veh.empty:
-            km = veh[(veh["Depot"] == depot) & (veh["Plan"] == "After")]["Route km"].sum()
+            mine = veh[(veh["Depot"] == depot) & (veh["Plan"] == "After")]
+            km = mine["Route km"].sum()
+            if len(mine):
+                fill = round(float(mine["Fill %"].mean()), 3)
+                under = int(mine["Under fill target"].sum())
         avg = kgs.mean()
         rows.append({"Week": label, "Plan": plan_name, "Depot": depot,
                      **{f"Vehicles {d}": int(vehs[d]) for d in DAYS},
                      "Vehicle spread": int(vehs.max() - vehs.min()),
                      "Vehicles over cap": int((vehs - cap).clip(lower=0).sum()) if cap else 0,
                      "KG spread %": round(100 * (kgs.max() - kgs.min()) / avg, 1) if avg else 0.0,
-                     "Route km": round(float(km), 1)})
+                     "Route km": round(float(km), 1),
+                     "Average fill": fill, "Vehicles under fill target": under})
     return rows
 
 
@@ -301,8 +312,10 @@ def main():
                .agg(**{"Mean vehicle spread": ("Vehicle spread", "mean"),
                        "Mean KG spread %": ("KG spread %", "mean"),
                        "Total vehicles over cap": ("Vehicles over cap", "sum"),
-                       "Total route km": ("Route km", "sum")})
-               .round(1).reset_index())
+                       "Total route km": ("Route km", "sum"),
+                       "Mean vehicle fill": ("Average fill", "mean"),
+                       "Vehicles under fill target": ("Vehicles under fill target", "sum")})
+               .round(3).reset_index())
     with pd.ExcelWriter(out_cmp) as xl:
         summary.to_excel(xl, sheet_name="Summary", index=False)
         comparison.to_excel(xl, sheet_name="Weeks", index=False)

@@ -52,7 +52,9 @@ ALL = "All depots"
 TYPES = ["Van", "HGV", "26t"]
 TRUCKS = ["HGV", "26t"]
 TYPE_NAME = {"Van": "Vans", "HGV": "18t HGVs", "26t": "26t HGVs"}
-FILL_TARGET = R["fill_target"]
+FILL = SETTINGS.get("fill", {})
+FILL_TARGET = float(FILL.get("target", R.get("fill_target", 0.90)))
+FILL_STRETCH = float(FILL.get("stretch", 0.95))
 PALLET_RATE = C.get("pallet_rate", 70.0)          # cost per pallet sent on the pallet network
 VEHICLE_DAY = C.get("extra_vehicle_day", 550.0)   # cost of running one extra vehicle for a day
 VEHICLE_SPECS = SETTINGS["vehicles"]
@@ -97,6 +99,11 @@ def old_patterns(orders_all):
     return {a: {d for d in kg.columns if share.at[a, d] >= R["old_pattern_min_share"]} for a in kg.index}
 
 
+def col(d, name):
+    """A Daily column, or zeros when the planning run is older than that column."""
+    return d[name].fillna(0) if name in d else pd.Series(0.0, index=d.index)
+
+
 # ---- Measures -------------------------------------------------------------------------------
 class Measures:
     """Service and efficiency measures for one scope (all depots or one depot) and plan."""
@@ -133,6 +140,10 @@ class Measures:
         m["fill"] = fill.mean() if len(v) else np.nan
         m["kg_fill"] = v["KG fill %"].mean() if len(v) else np.nan
         m["pal_fill"] = v["Pallet fill %"].mean() if len(v) else np.nan
+        size = v["Type"].map(lambda t: VEHICLE_SPECS[t]["kg"]) if len(v) else v["Type"]
+        m["fill_fleet"] = (fill * size).sum() / size.sum() if len(v) else np.nan
+        m["under_target"] = (fill < FILL_TARGET).mean() if len(v) else np.nan
+        m["under_stretch"] = (fill < FILL_STRETCH).mean() if len(v) else np.nan
         m["drops_veh"] = v["Drops"].mean() if len(v) else np.nan
         visits = dr.groupby(["Week", "Depot", "Day", "area"])["Vehicle"].nunique()
         m["multi_share"] = (visits > 1).mean() if len(visits) else np.nan
@@ -144,7 +155,8 @@ class Measures:
         m["routecap_overflow_kg_week"] = np.nan if real else d[f"Over route cap {sfx} KG"].sum() / self.n_weeks
         if plan == "After":                 # areas in no plan, plus orders over the fleet or the route cap
             m["pn_kg_week"] = (d["Pallet network KG"].sum() + d["Over fleet after KG"].sum()
-                               + d["Over route cap after KG"].sum()) / self.n_weeks if len(d) else 0.0
+                               + d["Over route cap after KG"].sum() + col(d, "Fill target after KG").sum()
+                               ) / self.n_weeks if len(d) else 0.0
         elif real:
             pb = self.pn_before
             if pb is not None and depot is not None:
@@ -168,6 +180,12 @@ MEASURES = [  # key, label, kind (pct / num / int), decimals, plain explanation
      "Straight-line route km per tonne delivered, same estimate before and after (lower is better)"),
     ("fill", "Average vehicle fill", "pct", 1,
      "Per vehicle, the higher of its kg fill and pallet fill; target shown below"),
+    ("fill_fleet", "Fill across the whole fleet", "pct", 1,
+     "The same fill, with each vehicle counted by its size: a 26t counts more than a van"),
+    ("under_target", f"Vehicles under {FILL_TARGET:.0%} full", "pct", 1,
+     "Share of vehicles below the fill target (lower is better)"),
+    ("under_stretch", f"Vehicles under {FILL_STRETCH:.0%} full", "pct", 1,
+     "Share of vehicles below the stretch target (lower is better)"),
     ("drops_veh", "Drops per vehicle", "num", 1, "Orders delivered per vehicle; every order is a drop"),
     ("multi_share", "Area-days served by more than one vehicle", "pct", 1,
      "Share of postcode-area days where two or more vehicles visit the same area"),
@@ -635,10 +653,14 @@ def fill_table(V):
                 continue
             per = p.groupby("Day")["Fill"].mean().reindex(DAYS)
             avg = p["Fill"].mean()
+            size = p["Type"].map(lambda t: VEHICLE_SPECS[t]["kg"])
             rows.append({"Depot": "National average" if depot == ALL else depot, "Plan": plan,
                          **{d: per[d] for d in DAYS}, "Average fill": avg,
+                         "Fleet fill": (p["Fill"] * size).sum() / size.sum(),
                          "KG fill": p["KG fill %"].mean(), "Pallet fill": p["Pallet fill %"].mean(),
                          "Target": FILL_TARGET, "Gap to target": avg - FILL_TARGET,
+                         f"Under {FILL_TARGET:.0%}": (p["Fill"] < FILL_TARGET).mean(),
+                         f"Under {FILL_STRETCH:.0%}": (p["Fill"] < FILL_STRETCH).mean(),
                          "Vehicles": len(p)})
     return pd.DataFrame(rows)
 
@@ -711,7 +733,8 @@ def settings_rows(d=None, prefix=""):
 # ---- Monthly view --------------------------------------------------------------------------------
 VEH_ROWS = ["Total routes", "Deliveries", "Total KG delivered", "Total KM"]
 PN_ROWS = ["Pallet network deliveries", "Pallet network pallets", "Pallet network KG",
-           "  pallets: area in no plan", "  pallets: over the fleet", "  pallets: over route cap or too big"]
+           "  pallets: area in no plan", "  pallets: over the fleet", "  pallets: over route cap or too big",
+           "  pallets: truck under fill target (cheaper by pallet network)"]
 INFO_ROWS = ["Sample days in the month"]     # not scaled: how many planned days the month rests on
 COST_ROWS = ["Operating cost", "Operating cost per load", "Operating cost per delivery", "Operating cost per KG",
              "Pallet network cost", "Pallet network cost per KG", "Total cost (vehicles + pallet network)",
@@ -790,15 +813,18 @@ def monthly_view(V, D, O, weeks, actual, pn_before, depot=None):
         pm = po[po["Month"] == m]
         for plan in raw:
             x = v[(v["Plan"] == plan) & (v["Month"] == m)]
-            why = (np.nan, np.nan, np.nan)    # pallets by reason, after only
+            why = (np.nan, np.nan, np.nan, np.nan)    # pallets by reason, after only
             pn_cost = np.nan
             if plan == "After":
                 pn_cost = (pm["_cost"].sum() + dm["Over fleet after cost"].sum() + dm["Over route cap after cost"].sum()
-                           if has_cost_cols else np.nan)
-                why = (pm["pal"].sum(), dm["Over fleet after pallets"].sum(), dm["Over route cap after pallets"].sum())
-                pn = (len(pm) + dm["Over fleet after orders"].sum() + dm["Over route cap after orders"].sum(),
+                           + col(dm, "Fill target after cost").sum() if has_cost_cols else np.nan)
+                why = (pm["pal"].sum(), dm["Over fleet after pallets"].sum(), dm["Over route cap after pallets"].sum(),
+                       col(dm, "Fill target after pallets").sum())
+                pn = (len(pm) + dm["Over fleet after orders"].sum() + dm["Over route cap after orders"].sum()
+                      + col(dm, "Fill target after orders").sum(),
                       sum(why),
-                      pm["kg"].sum() + dm["Over fleet after KG"].sum() + dm["Over route cap after KG"].sum())
+                      pm["kg"].sum() + dm["Over fleet after KG"].sum() + dm["Over route cap after KG"].sum()
+                      + col(dm, "Fill target after KG").sum())
             elif actual and not known_before:
                 pn = (np.nan, np.nan, np.nan)   # no vehicle column: what went by pallet network is unknown
             elif known_before:
@@ -812,7 +838,8 @@ def monthly_view(V, D, O, weeks, actual, pn_before, depot=None):
                  "Total KM": x["Route km"].sum(), "Pallet network deliveries": pn[0],
                  "Pallet network pallets": pn[1], "Pallet network KG": pn[2],
                  "  pallets: area in no plan": why[0], "  pallets: over the fleet": why[1],
-                 "  pallets: over route cap or too big": why[2], "_pn_cost": pn_cost}
+                 "  pallets: over route cap or too big": why[2],
+                 "  pallets: truck under fill target (cheaper by pallet network)": why[3], "_pn_cost": pn_cost}
             raw[plan][m] = {k: val * scale for k, val in q.items()}
             raw[plan][m]["Sample days in the month"] = sample_days[m]
         budget = month_budget(year, m)
@@ -946,7 +973,7 @@ def build(run_dir, stamp, band_of, vehicles, orders_sim, daily, orders_all, plan
         rows.append({"Measure": label, "Before": b, "After": a, "Change": change(b, a, kind), "What it means": note,
                      "_kind": kind})
     rows.insert(6, {"Measure": "Fill target", "Before": FILL_TARGET, "After": FILL_TARGET, "Change": None,
-                    "What it means": "As high as possible; 90% is the working target", "_kind": "pct"})
+                    "What it means": f"Working target {FILL_TARGET:.0%}, stretch {FILL_STRETCH:.0%}", "_kind": "pct"})
     if cost:
         cur = C.get("currency", "£")
         for key, label in [("cost_kg", f"Cost per kg ({cur})"), ("cost_pallet", f"Cost per pallet ({cur})")]:
@@ -1000,7 +1027,10 @@ def build(run_dir, stamp, band_of, vehicles, orders_sim, daily, orders_all, plan
         f"Extra vehicles: on days where orders did not fit the fleet, the day was planned again with up to "
         f"{EXTRA_MAX} extra 18t trucks. Cost compares the pallet network charge (see Detail - Cost) "
         f"against {C.get('currency', '£')}{VEHICLE_DAY:,.0f} per extra truck per day.",
-        f"Fill is the higher of each vehicle's weight fill and pallet fill. Target {FILL_TARGET:.0%}.",
+        f"Fill is the higher of each vehicle's weight fill and pallet fill. Target {FILL_TARGET:.0%}, stretch "
+        f"{FILL_STRETCH:.0%}. In the new plan, vehicles under the target were first merged with others or moved to a "
+        f"smaller vehicle; a truck still under it went by pallet network only where that was cheaper than "
+        f"{C.get('currency', '£')}{VEHICLE_DAY:,.0f} a truck-day.",
         f"A postcode area's usual days are the weekdays that carried at least {R['old_pattern_min_share']:.0%} "
         "of its weight across the order file.",
         "Closing depots appear in 'before' only, as a comparator. Volume to the pallet network is not on vehicles.",
@@ -1081,10 +1111,14 @@ def build(run_dir, stamp, band_of, vehicles, orders_sim, daily, orders_all, plan
     s = Sheet(wb, "Fill", tab="1F4E79")
     s.title(f"Average vehicle fill per day against the {FILL_TARGET:.0%} target")
     s.text("Fill per vehicle = the higher of its kg fill and pallet fill (as in the planning sheets). "
-           "Averaged over every vehicle on that weekday in the sample. As high as possible is better.", italic=True)
+           "Averaged over every vehicle on that weekday in the sample. As high as possible is better. "
+           "Fleet fill counts each vehicle by its size, so a near-empty van weighs less than a near-empty 26t. "
+           f"Under {FILL_TARGET:.0%} / {FILL_STRETCH:.0%}: share of vehicles below the target and the stretch target.",
+           italic=True)
     s.gap()
     ft = fill_table(V)
-    s.table(ft, pct=tuple(DAYS) + ("Average fill", "KG fill", "Pallet fill", "Target", "Gap to target"))
+    s.table(ft, pct=tuple(DAYS) + ("Average fill", "Fleet fill", "KG fill", "Pallet fill", "Target", "Gap to target",
+                                   f"Under {FILL_TARGET:.0%}", f"Under {FILL_STRETCH:.0%}"))
     s.finish()
 
     # ---- Detail sheets ----

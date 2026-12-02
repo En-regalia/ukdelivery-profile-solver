@@ -23,7 +23,7 @@ Three methods (settings.toml [assignment] method):
   up to GROWTH_SOFT (25%) normally, then up to GROWTH_HARD (30%) only with areas the depot is nearer to
   than Watford (flagged). Watford then takes the rest it can reach.
   MAX_FLEET capacity: [assignment.max_fleet] vehicles by type x the [vehicles] kg and pallets x the
-  [report] fill_target (90%). A depot without a max_fleet entry uses its [fleet] and capacity basis.
+  [fill] target (90%). A depot without a max_fleet entry uses its [fleet] and capacity basis.
   The output lists vehicles needed per depot against today's [fleet] and the max fleet.
 
 "distance": the depot-assignment stage.
@@ -142,7 +142,7 @@ if GROWTH_HARD < GROWTH_SOFT:
 PAST_COVER_KM = setting("past_cover_km", 35.0)                  # "driving past Bristol" detour limit, km
 COVER_ALWAYS = [str(a).strip().upper() for a in setting("cover_always", [])]  # areas or letters always Bristol
 MAX_FLEET = {d: dict(v) for d, v in S.get("max_fleet", {}).items()}   # depot -> {type: vehicles}, the ceiling
-FILL_TARGET = SETTINGS["report"]["fill_target"]               # each max_fleet vehicle counts at this fill
+FILL_TARGET = float(SETTINGS.get("fill", {}).get("target", SETTINGS["report"].get("fill_target", 0.90)))   # each max_fleet vehicle counts at this fill
 MAKE_MAP = setting("make_map", True)                            # draw the depot coverage map at the end
 MAP_AREA_CAP_KM = setting("map_area_cap_km", 30.0)              # coverage map: an area reaches at most this far from its grid ref
 
@@ -895,7 +895,7 @@ def settings_rows(depot_xy, check_pallets):
         {"Setting": f"Always {COVER_DEPOT} (cover_always)", "Value": ", ".join(COVER_ALWAYS) or "none"},
         {"Setting": "Max fleet", "Value": "; ".join(f"{d} " + ", ".join(f"{t} {n}" for t, n in f.items())
                                                     for d, f in MAX_FLEET.items()) or "none"},
-        {"Setting": "Max fleet vehicles count at", "Value": f"{FILL_TARGET:.0%} fill ([report] fill_target)"},
+        {"Setting": "Max fleet vehicles count at", "Value": f"{FILL_TARGET:.0%} fill ([fill] target)"},
     ] if METHOD == "preference" else []))
 
 
