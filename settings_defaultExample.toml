@@ -392,3 +392,30 @@ Oct = 508264.89
 Nov = 488072.37
 Dec = 441633.85
 
+
+
+# -------------------------------------------------------------------------------------
+[pallet_tariff]
+# -------------------------------------------------------------------------------------
+# Suggested customer tariff for paid deliveries outside the delivery days (app: Pallet network page).
+# Read by: steps/pallet_tariff.py
+# Admin fee, % of the delivery charge, shown as its own line. It covers the extra admin, packing and
+# handling of a pallet sent outside the usual process; it is not a margin for DHL. TO BE SET by Mike.
+admin_pct = 0
+# Single box: a standard parcel, not on the pallet network (the admin fee is added to it too).
+parcel_rate = 6.95
+# "delivery": the charge is the average network charge per delivery of that type (a delivery can hold
+# more than one pallet). "pallet": the average charge per pallet of that type.
+basis = "delivery"
+# Matrix service the tariff is headed on ("Economy" or "Next Day"); the page and export show both.
+service = "Economy"
+# Delivery types. The matrix has Quarter (up to 250 kg), Half (up to 500 kg) and Full pallets.
+#   Euro pallet      largest pallet in the delivery is Full
+#   Small pallet     largest pallet is one of small_pallet_sizes
+#   Oversized pallet any pallet over oversize_kg_per_pallet (height is not in the orders data). The matrix
+#                    has no oversize price, so it is charged as Full, plus oversize_uplift_pct if set.
+small_pallet_sizes = ["Quarter", "Half"]
+oversize_kg_per_pallet = 1000
+oversize_uplift_pct = 0
+# Text under the admin fee line. Leave "" for the standard wording.
+admin_note = ""

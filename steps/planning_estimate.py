@@ -933,7 +933,7 @@ def simulate(label, wk, wo, plans, coords, depot_xy, extra_check=False):
     extra 18t trucks to find how many would carry it all (Daily "Extra trucks needed after").
     """
     out = {"Daily": [], "Vehicles": [], "Moves": [], "Pallet_areas": [], "Overflow": [],
-           "Checks": [], "Orders": []}
+           "Checks": [], "Orders": [], "Pallet network after": []}
     weekday = wo[wo["day"].isin(DAYS)].copy()
     out["Checks"].append({"Week": label, "Week ID": wk,
                           "Raw kg": round(wo["kg"].sum()),
@@ -1066,6 +1066,19 @@ def simulate(label, wk, wo, plans, coords, depot_xy, extra_check=False):
                                         "Reason": r["Reason"], "KG": round(r["kg"]),
                                         "Pallets": round(r["pal"], 1),
                                         "Pallet network cost": round(r["cost"], 2)})
+            # Every order the plan sends by pallet network, one row each (for the pallet tariff page):
+            # areas in no plan (by the depot the order came from) and the overflow above.
+            for a, pc, k, p_ in zip(pallet["area"], pallet.get("postcode", pd.Series("", index=pallet.index)),
+                                    pallet["kg"], pallet["pal"]):
+                out["Pallet network after"].append({
+                    "Week": label, "Depot": depot, "Day": day, "District": a, "Postcode": pc,
+                    "Reason": "not in plan", "KG": round(k, 1), "Pallets": round(p_, 2),
+                    "Pallet network cost": round(pallet_network.order_cost(a, k, p_), 2)})
+            for _, r in over_a.iterrows():
+                out["Pallet network after"].append({
+                    "Week": label, "Depot": depot, "Day": day, "District": r["area"], "Postcode": "",
+                    "Reason": r["Reason"], "KG": round(r["kg"], 1), "Pallets": round(r["pal"], 2),
+                    "Pallet network cost": round(r["cost"], 2)})
 
         out["Checks"].append({"Week": label, "Week ID": wk, "Depot": depot,
                               "Simulated KG": round(own["kg"].sum()),
@@ -1526,7 +1539,7 @@ def main():
     picks = pick_weeks(orders)
     band_of = {wk: band for band, wk in picks}
     tables = {"Band averages": [], "Pivot": [], "Weeks": [], "Summary": [], "Daily": [],
-              "Routes": [], "Moves": [], "Overflow": [], "Checks": []}
+              "Routes": [], "Moves": [], "Overflow": [], "Pallet network after": [], "Checks": []}
     if ROUTE_DETAIL:
         tables["Route detail"] = []
     actual = actual_route_rows(raw_orders, coords, depot_xy)
@@ -1557,6 +1570,7 @@ def main():
         tables["Daily"] += res["Daily"]
         tables["Moves"] += res["Moves"]
         tables["Overflow"] += res["Overflow"]
+        tables["Pallet network after"] += res["Pallet network after"]
         tables["Checks"] += res["Checks"]
 
     summary = pd.DataFrame(tables["Summary"])
