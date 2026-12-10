@@ -47,6 +47,12 @@ For the lowest, median and peak network weeks (by kg):
 Both plans use the same packing and the same fleet limits, so the comparison
 is like for like.
 
+Fill pass ([fill], "after" plan only): after packing, vehicles under the fill target (the higher of
+kg and pallet fill) are merged into the day's other vehicles, moved to the area's next planned day
+(day_move = "pattern", off by default), moved to a smaller vehicle, and a truck still under target
+goes to the pallet network ("fill target" on the Overflow sheet) only when that costs less than
+[cost] extra_vehicle_day. No vehicle is added. Day moves are listed on the "Fill moves" sheet.
+
 Actual routes are typed as vans when the whole route fits a van (under 1000 kg
 and 5 pallets, as on the vehicle-type rule), otherwise as HGV routes (26t routes
 are not split out of the actual data). The truck route cap comes from the 90th
@@ -135,6 +141,22 @@ PALLET_VEHICLE = SETTINGS["data"].get("pallet_network_vehicle", "Pallet Network 
 OVERFLOW_RULE = str(SETTINGS.get("cost", {}).get("overflow_rule", "cost")).strip().lower()
 if OVERFLOW_RULE not in ("cost", "smallest_first"):
     raise SystemExit(f'[cost] overflow_rule must be "cost" or "smallest_first", not {OVERFLOW_RULE!r}')
+# Vehicle fill ([fill]; every key optional, so an older settings.toml keeps working). After packing, the
+# "after" plan gets a fill pass (fill_pass_depot): vehicles under the target are merged into others, moved
+# to a smaller vehicle, moved to the area's next planned day (day_move), or sent to the pallet network
+# when that is cheaper than the truck-day. "Before" is never changed.
+FILL = SETTINGS.get("fill", {})
+FILL_TARGET = float(FILL.get("target", SETTINGS.get("report", {}).get("fill_target", 0.90)))
+FILL_STRETCH = float(FILL.get("stretch", 0.95))
+FILL_PASS = bool(FILL.get("fill_pass", True))
+FILL_ADDED_KM = float(FILL.get("merge_added_km", ADDED_KM_CEILING))
+FILL_DOWNSIZE = bool(FILL.get("downsize", True))
+DAY_MOVE = str(FILL.get("day_move", "off")).strip().lower()
+if DAY_MOVE not in ("off", "pattern"):
+    raise SystemExit(f'[fill] day_move must be "off" or "pattern", not {DAY_MOVE!r}')
+MAX_DAY_SHIFT = int(FILL.get("max_day_shift", 2))
+FILL_TO_PALLET = bool(FILL.get("to_pallet_network", True))
+TRUCK_DAY_COST = float(SETTINGS.get("cost", {}).get("extra_vehicle_day", 550) or 0)
 EXTRA_TRUCKS_MAX = SETTINGS["report"].get("max_extra_vehicles", 3)   # extra 18t trucks tried on a day with fleet overflow
 DEPOT_CODES = TEAM_CODES  # team code -> depot, settings.toml [depots.team_codes]
 PALLET = "Pallet network"
@@ -806,6 +828,203 @@ def pack_at(orders, coords, route_km, caps, fleet, limit):
     return vans + trucks, overflow, over
 
 
+# ---- Fill pass (after plan only) -------------------------------------------
+
+def vfill(v):
+    """Vehicle fill: the higher of its kg fill and pallet fill, against its own type."""
+    spec = VEHICLE_TYPES[v["type"]]
+    return max(v["kg"] / spec["kg"], v["pal"] / spec["pallets"])
+
+
+def best_home(item, vehicles, route_km, caps, lim26, limit):
+    """The vehicle in `vehicles` that takes the order for the fewest added km, or None.
+
+    The load must fit (an 18t may become a 26t if the 26t fleet has room, see can_take), the route
+    stays within that vehicle's cap, and the order adds at most `limit` km to a non-empty vehicle.
+    """
+    area, kg, pal = item
+    best = None
+    for dst in vehicles:
+        if dst["type"] == "Van":
+            if not fits(dst, kg, pal):
+                continue
+        elif not can_take(dst, kg, pal, vehicles, lim26):
+            continue
+        current = set(areas_of(dst))
+        new_km = route_km(current | {area})
+        if new_km > caps[dst["type"]]:
+            continue
+        add = new_km - route_km(current)
+        if current and limit is not None and add > limit:
+            continue
+        if best is None or add < best[0]:
+            best = (add, dst)
+    return None if best is None else best[1]
+
+
+def fill_merge(vehicles, coords, route_km, caps, lim26):
+    """Empty vehicles under the fill target into the day's other vehicles, lowest fill first.
+
+    Like consolidate_trucks, but only for vehicles under the target, any vehicle may take the
+    orders (a van's orders may go on a truck), and an order may add up to [fill] merge_added_km.
+    A vehicle goes only if all its orders find a place. No vehicle is added.
+    """
+    changed = True
+    while changed:
+        changed = False
+        for src in sorted((v for v in vehicles if vfill(v) < FILL_TARGET), key=vfill):
+            trial = [copy_vehicle(v) for v in vehicles if v is not src]
+            ok = True
+            for item in sorted(src["items"], key=lambda it: -it[1]):
+                dst = (best_home(item, trial, route_km, caps, lim26, FILL_ADDED_KM)
+                       if item[0] in coords else None)
+                if dst is None:
+                    ok = False
+                    break
+                take(dst, item)
+            if ok:
+                vehicles, changed = trial, True
+                break
+    return vehicles
+
+
+def fill_day_moves(by_day, pattern_of, coords, route_km, caps, lim26):
+    """Empty vehicles under the fill target by moving their orders to the area's other planned days.
+
+    by_day: day -> vehicles (changed in place). pattern_of(stop): the planned days of the stop's
+    postcode area. An order tries the same day's other vehicles first, then the area's planned days
+    nearest first, at most MAX_DAY_SHIFT weekdays away. Only existing vehicles take orders, so no
+    day gets a vehicle more. A vehicle goes only if all its orders find a place.
+    Returns [(item, from day, to day)] for the orders that changed day.
+    """
+    moves = []
+    for day in DAYS:
+        i = DAYS.index(day)
+        changed = True
+        while changed:
+            changed = False
+            for src in sorted((v for v in by_day[day] if vfill(v) < FILL_TARGET), key=vfill):
+                trial = {d: [copy_vehicle(v) for v in by_day[d] if v is not src] for d in DAYS}
+                pending, ok = [], True
+                for item in sorted(src["items"], key=lambda it: -it[1]):
+                    if item[0] not in coords:
+                        ok = False
+                        break
+                    days = sorted((d for d in pattern_of(item[0])
+                                   if d != day and d in DAYS and abs(DAYS.index(d) - i) <= MAX_DAY_SHIFT),
+                                  key=lambda d: (abs(DAYS.index(d) - i), DAYS.index(d)))
+                    for d in [day] + days:
+                        dst = best_home(item, trial[d], route_km, caps, lim26, FILL_ADDED_KM)
+                        if dst is not None:
+                            take(dst, item)
+                            if d != day:
+                                pending.append((item, day, d))
+                            break
+                    else:
+                        ok = False
+                        break
+                if ok:
+                    by_day.update(trial)
+                    moves += pending
+                    changed = True
+                    break
+    return moves
+
+
+SIZES_SMALL_FIRST = sorted(VEHICLE_TYPES, key=lambda t: (VEHICLE_TYPES[t]["kg"], VEHICLE_TYPES[t]["pallets"]))
+
+
+def fill_downsize(vehicles, route_km, caps, fleet):
+    """A vehicle under the fill target moves to the smallest vehicle type its load fits, within that
+    type's route cap and fleet (a 26t to an 18t, a part-empty 18t to a van)."""
+    for v in sorted(vehicles, key=vfill):
+        if vfill(v) >= FILL_TARGET:
+            continue
+        now = VEHICLE_TYPES[v["type"]]
+        for t in SIZES_SMALL_FIRST:
+            spec = VEHICLE_TYPES[t]
+            if t == v["type"] or (spec["kg"], spec["pallets"]) >= (now["kg"], now["pallets"]):
+                break
+            if v["kg"] > spec["kg"] or v["pal"] > spec["pallets"]:
+                continue
+            if route_km(set(areas_of(v))) > caps[t]:
+                continue
+            if fleet.get(t) is not None and sum(1 for x in vehicles if x["type"] == t) >= fleet[t]:
+                continue
+            v["type"] = t
+            break
+    return vehicles
+
+
+def fill_to_pallet(vehicles, route_km, caps, lim26):
+    """Trucks still under the fill target: the orders that fit go on the day's other vehicles, and the
+    rest go to the pallet network, but only when that costs less than the truck-day ([cost]
+    extra_vehicle_day). Otherwise the truck stays as it is. Vans are kept.
+    Returns (vehicles, orders sent to the pallet network)."""
+    sent = []
+    if not FILL_TO_PALLET or TRUCK_DAY_COST <= 0:
+        return vehicles, sent
+    stay = set()                           # trucks kept: cheaper to run than to send (by position)
+    vehicles = list(vehicles)
+    while True:
+        cands = [i for i, v in enumerate(vehicles)
+                 if v["type"] != "Van" and vfill(v) < FILL_TARGET and i not in stay]
+        if not cands:
+            break
+        k = min(cands, key=lambda i: vfill(vehicles[i]))
+        src = vehicles[k]
+        trial = [copy_vehicle(v) for v in vehicles]          # same positions; src emptied below
+        others = trial[:k] + trial[k + 1:]
+        rest = []
+        # the orders dearest on the pallet network for the truck space they take stay on vehicles
+        for item in sorted(src["items"], key=lambda it: -network_cost(it) / space(it, "HGV")):
+            dst = best_home(item, others, route_km, caps, lim26, FILL_ADDED_KM)
+            if dst is None:
+                rest.append(item)
+            else:
+                take(dst, item)
+        if sum(network_cost(it) for it in rest) < TRUCK_DAY_COST:
+            vehicles = others
+            sent += rest
+            stay = {i if i < k else i - 1 for i in stay}
+        else:
+            stay.add(k)
+    return vehicles, sent
+
+
+def fill_pass_depot(packs, pattern_of, coords, depot_xy, caps, fleet):
+    """Push vehicle fill towards [fill] target for one depot's week of "after" packs.
+
+    packs: day -> (vehicles, overflow, added-km limit, unresolved), as pack() returns.
+    1. Merge: vehicles under the target are emptied into the day's other vehicles.
+    2. Day move (day_move = "pattern"): orders of vehicles still under the target move to the
+       area's next planned day, onto vehicles that run anyway.
+    3. Smaller vehicle: a vehicle still under the target moves to the smallest type its load fits.
+    4. Pallet network: a truck still under the target goes when its orders cost less on the
+       pallet network than the truck-day; else it stays, shown as under target.
+    Never adds a vehicle, so the fleet caps still hold. Returns (packs, day moves).
+    """
+    route_km = route_km_fn(coords, depot_xy)
+    by_day = {d: fill_merge(packs[d][0], coords, route_km, caps, fleet["26t"]) for d in DAYS}
+    moves = (fill_day_moves(by_day, pattern_of, coords, route_km, caps, fleet["26t"])
+             if DAY_MOVE == "pattern" else [])
+    out = {}
+    for d in DAYS:
+        veh = fill_downsize(by_day[d], route_km, caps, fleet) if FILL_DOWNSIZE else by_day[d]
+        veh, sent = fill_to_pallet(veh, route_km, caps, fleet["26t"])
+        over = packs[d][1]
+        if sent:
+            extra = pd.DataFrame([("fill target", area_of(a), k, p) for a, k, p in sent],
+                                 columns=["Reason", "area", "kg", "pal"])
+            extra["cost"] = [pallet_network.order_cost(a, k, p) for a, k, p in
+                             zip(extra["area"], extra["kg"], extra["pal"])]
+            attrs = dict(over.attrs)
+            over = pd.concat([over, extra], ignore_index=True) if len(over) else extra
+            over.attrs.update(attrs)
+        out[d] = (veh, over, packs[d][2], packs[d][3])
+    return out, moves
+
+
 def vehicle_rows(week, depot, day, plan, vehicles, coords, depot_xy):
     rows = []
     # trucks listed first (26t, then 18t), then vans, each by weight
@@ -826,6 +1045,8 @@ def vehicle_rows(week, depot, day, plan, vehicles, coords, depot_xy):
                      "KG": round(v["kg"]), "Pallets": round(v["pal"], 1),
                      "KG fill %": round(v["kg"] / spec["kg"], 2),
                      "Pallet fill %": round(v["pal"] / spec["pallets"], 2),
+                     "Fill %": round(vfill(v), 2),          # the higher of the two
+                     "Under fill target": vfill(v) < FILL_TARGET,
                      "Route km": round(km, 1),
                      "Over van 500 km": v["type"] == "Van" and km > VEHICLE_TYPES["Van"]["max_km"],
                      "Stop km": round(stop_km, 1),
@@ -921,6 +1142,24 @@ def extra_trucks_needed(orders, coords, depot_xy, caps, fleet):
     return None
 
 
+def move_orders(weekday, depot, moves, label, rows):
+    """Apply the fill pass's day moves to the orders table (new_day), one order row per moved item,
+    and list them in `rows` (the "Fill moves" sheet)."""
+    if not moves:
+        return
+    key = weekday["stop"] if "stop" in weekday.columns else weekday["area"]
+    done = set()
+    for (stop, kg, pal), day_from, day_to in moves:
+        hit = weekday.index[(weekday["new_depot"] == depot) & (weekday["new_day"] == day_from)
+                            & (key == stop) & (weekday["kg"] == kg) & (weekday["pal"] == pal)]
+        hit = [i for i in hit if i not in done]
+        if hit:
+            done.add(hit[0])
+            weekday.at[hit[0], "new_day"] = day_to
+        rows.append({"Week": label, "Depot": depot, "Area": area_of(stop), "From day": day_from,
+                     "To day": day_to, "KG": round(kg), "Pallets": round(pal, 1)})
+
+
 def simulate(label, wk, wo, plans, coords, depot_xy, extra_check=False):
     """Before: each order on its actual depot and day. After: each order on the depot whose
     plan holds its postcode area, on that area's new day (map_days).
@@ -957,7 +1196,6 @@ def simulate(label, wk, wo, plans, coords, depot_xy, extra_check=False):
         PALLET if nd == PALLET else target_day(r, plans[nd][0], plans[nd][1], caches[nd])
         for nd, (_, r) in zip(weekday["new_depot"], weekday.iterrows())]
     weekday.loc[weekday["new_day"] == PALLET, "new_depot"] = PALLET
-    out["Orders"].append(weekday.assign(Week=label))
 
     no_plan = sorted(set(weekday["depot"]) - set(plans) - _NOTED)
     _NOTED.update(no_plan)
@@ -969,6 +1207,28 @@ def simulate(label, wk, wo, plans, coords, depot_xy, extra_check=False):
         if depot not in depot_xy:
             raise SystemExit(f"No depot position for '{depot}'. Check the depot names in the matrix "
                              f"or the depot info file match [depots.team_codes]: {sorted(depot_xy)}")
+
+    # "After" packs for every depot and day first, then the fill pass ([fill]). A day move changes
+    # orders' new day, so it is done before any depot's figures are taken from the orders.
+    packs_after = {}
+    out["Fill moves"] = []
+    for depot in depots:
+        served = weekday[weekday["new_depot"] == depot]
+        if served.empty:
+            continue
+        caps, fleet = caps_for(depot), fleet_for(depot)
+        packs = {}
+        for day in DAYS:
+            after = served[served["new_day"] == day]
+            packs[day] = (pack(after, coords, depot_xy[depot], caps, fleet)
+                          if not after.empty else empty_pack())
+        if FILL_PASS and depot in plans:
+            plan_new = plans[depot][0]
+            packs, moves = fill_pass_depot(packs, lambda stop: plan_new.get(area_of(stop), []),
+                                           coords, depot_xy[depot], caps, fleet)
+            move_orders(weekday, depot, moves, label, out["Fill moves"])
+        packs_after[depot] = packs
+    out["Orders"].append(weekday.assign(Week=label))
 
     for depot in depots:
         caps = caps_for(depot)
@@ -984,8 +1244,7 @@ def simulate(label, wk, wo, plans, coords, depot_xy, extra_check=False):
             after = served[served["new_day"] == day]
             veh_b, over_b, lim_b, unres_b = (pack(before, coords, depot_xy[depot], caps, fleet)
                                              if not before.empty else empty_pack())
-            veh_a, over_a, lim_a, unres_a = (pack(after, coords, depot_xy[depot], caps, fleet)
-                                             if not after.empty else empty_pack())
+            veh_a, over_a, lim_a, unres_a = packs_after.get(depot, {}).get(day) or empty_pack()
             limits["Before"].append(f"{day[:3]} {lim_b:.0f}{' UNRESOLVED' if unres_b else ''}")
             limits["After"].append(f"{day[:3]} {lim_a:.0f}{' UNRESOLVED' if unres_a else ''}")
             # moved out: leaves this depot-day for another day or depot (not the pallet network)
@@ -1009,9 +1268,12 @@ def simulate(label, wk, wo, plans, coords, depot_xy, extra_check=False):
             rc_b_n, rc_b_kg, fl_b_n, fl_b_kg = overflow_counts(over_b)
             rc_a_n, rc_a_kg, fl_a_n, fl_a_kg = overflow_counts(over_a)
             fl_a_pal = round(over_a.loc[over_a["Reason"] == "fleet", "pal"].sum(), 1)
-            rc_a_pal = round(over_a.loc[over_a["Reason"] != "fleet", "pal"].sum(), 1)
+            rc_a_pal = round(over_a.loc[over_a["Reason"].isin(["route cap", "too big"]), "pal"].sum(), 1)
             fl_a_cost = round(over_a.loc[over_a["Reason"] == "fleet", "cost"].sum(), 2) if len(over_a) else 0.0
-            rc_a_cost = round(over_a.loc[over_a["Reason"] != "fleet", "cost"].sum(), 2) if len(over_a) else 0.0
+            rc_a_cost = (round(over_a.loc[over_a["Reason"].isin(["route cap", "too big"]), "cost"].sum(), 2)
+                         if len(over_a) else 0.0)
+            fill_a = over_a[over_a["Reason"] == "fill target"]
+            fill_a_cost = round(fill_a["cost"].sum(), 2) if len(fill_a) else 0.0
             alt = over_a.attrs.get("alt_fleet_cost")
             pn_cost = round(sum(pallet_network.order_cost(a, k, p_) for a, k, p_ in
                                 zip(pallet["area"], pallet["kg"], pallet["pal"])), 2)
@@ -1053,6 +1315,11 @@ def simulate(label, wk, wo, plans, coords, depot_xy, extra_check=False):
                 "Over route cap after cost": rc_a_cost,
                 "Over fleet after cost, other rule": round(alt, 2) if alt is not None else fl_a_cost,
                 "Extra trucks needed after": extra,
+                "Fill target after orders": len(fill_a),        # trucks under the fill target, cheaper by pallet network
+                "Fill target after KG": round(fill_a["kg"].sum()),
+                "Fill target after pallets": round(fill_a["pal"].sum(), 1),
+                "Fill target after cost": fill_a_cost,
+                "Vehicles under fill target after": sum(1 for v in veh_a if vfill(v) < FILL_TARGET),
                 "KG after": round(after["kg"].sum()),
                 "Pallets after": round(after["pal"].sum(), 1),
                 "Added km limit before": lim_b,
@@ -1539,7 +1806,7 @@ def main():
     picks = pick_weeks(orders)
     band_of = {wk: band for band, wk in picks}
     tables = {"Band averages": [], "Pivot": [], "Weeks": [], "Summary": [], "Daily": [],
-              "Routes": [], "Moves": [], "Overflow": [], "Pallet network after": [], "Checks": []}
+              "Routes": [], "Moves": [], "Fill moves": [], "Overflow": [], "Checks": []}
     if ROUTE_DETAIL:
         tables["Route detail"] = []
     actual = actual_route_rows(raw_orders, coords, depot_xy)
@@ -1570,7 +1837,7 @@ def main():
         tables["Daily"] += res["Daily"]
         tables["Moves"] += res["Moves"]
         tables["Overflow"] += res["Overflow"]
-        tables["Pallet network after"] += res["Pallet network after"]
+        tables["Fill moves"] += res["Fill moves"]
         tables["Checks"] += res["Checks"]
 
     summary = pd.DataFrame(tables["Summary"])

@@ -226,7 +226,7 @@ preferred_bonus_km = 15
 # assignment fills to; [fleet] stays today's fleet, which the planning estimate and the customer report
 # measure against. Each vehicle counts at the [report] fill_target (0.90 = 90% of its [vehicles] kg and
 # pallets), the fill the new grouping aims for. A depot left out (e.g. Bristol) uses its [fleet] and
-# capacity basis as in the distance method.
+# capacity basis as in the distance method. ([fill] target is used when set; [report] fill_target is its old name.)
 [assignment.max_fleet]
 "Watford"    = { HGV = 20, Van = 6, 26t = 2 }
 "Warrington" = { HGV = 7,  Van = 1, 26t = 1 }
@@ -297,7 +297,33 @@ v_over = 100.0              # cost per vehicle of spread above spread_veh, per w
 cap_pen = 1000.0            # cost per vehicle above the depot's truck cap, per day
 kg_pen = 2000.0             # cost per 100% of kg spread above spread_tol, per week
 km_w = 0.001                # cost per km of route proxy, summed over weeks
+fill_pen = 50.0             # cost per truck's worth of space below the [fill] target, per day: favours day plans
+                            # whose last truck of the day is not near empty. 0 = off
 make_maps = true            # draw the day maps into each depot workbook
+
+
+# -------------------------------------------------------------------------------------
+[fill]
+# -------------------------------------------------------------------------------------
+# Vehicle fill. A vehicle's fill is the higher of its weight fill and pallet fill, against its own size.
+# Every key is optional. Read by: planning_estimate.py (fill pass), sweep_plan.py (target), customer_report.py
+target = 0.90               # vehicles under this are worked on by the fill pass, and counted in the report
+stretch = 0.95              # second line in the report (vehicles under 95%)
+# Fill pass on the "after" plan, run after packing, for each depot. It never adds a vehicle. In order:
+#   1. merge: a vehicle under the target is emptied into the day's other vehicles if every order fits
+#      (an order may add up to merge_added_km to the route, within the route cap)
+#   2. day move: its orders go to the postcode area's next planned delivery day, onto vehicles running anyway
+#   3. smaller vehicle: a vehicle still under the target moves to the smallest type its load fits (fleet allowing)
+#   4. pallet network: a truck still under the target goes to the pallet network only when its orders cost
+#      less there than a truck-day ([cost] extra_vehicle_day); else it stays and is shown as under target
+fill_pass = true
+merge_added_km = 150.0
+# day_move = "off": orders keep their planned day. "pattern": an order may move to another of its postcode
+# area's planned days, at most max_day_shift weekdays away. This changes the customer's delivery day.
+day_move = "off"
+max_day_shift = 2          # weekdays; two-day patterns are never on adjacent days (e.g. Mon + Wed)
+downsize = true
+to_pallet_network = true
 
 
 # -------------------------------------------------------------------------------------
@@ -319,7 +345,7 @@ comparator_min_share = 0.5  # a planned route is compared with the one real rout
 # All read by: customer_report.py
 # Scenario, in plain words, printed at the top of the customer summary.
 scenario = "Solihull closes and its volume moves to Watford, Warrington and Doncaster. Bristol's volume reduces significantly. Solihull is kept in the 'before' figures as a comparator."
-fill_target = 0.90          # target vehicle fill (0.90 = 90%), shown against the fill figures
+fill_target = 0.90          # old name: [fill] target is used when set
 
 # A postcode area's "old pattern" is the weekdays that carried at least this share of its
 # weekday kg across the whole order file (0.05 = 5%). Used for service stability.
