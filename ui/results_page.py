@@ -47,9 +47,9 @@ with st.expander("Rebuild this run's customer report with the latest code"):
         lib.start_job(["report", str(folder), "--plan-source", src, "--matrix", mx], "Rebuild customer report")
         st.switch_page("ui/run_page.py")
 
-tab_sum, tab_day, tab_cov, tab_days, tab_run, tab_ex, tab_detail, tab_export = st.tabs(
+tab_sum, tab_day, tab_cov, tab_days, tab_run, tab_ex, tab_detail, tab_orders, tab_export = st.tabs(
     ["Summary", "Day maps", "Postcode areas by depot", "Delivery days", "Day pattern maps", "Example routes",
-     "Detail", "Export"])
+     "Detail", "Orders with new depot", "Export"])
 
 
 # ---- Summary: the customer report's front sheets ------------------------------------------------
@@ -347,6 +347,67 @@ with tab_detail:
         data = lib.read_sheets(str(plan_xlsx), lib.mtime(plan_xlsx))
         name = st.selectbox("Sheet", list(data), key="pe_sheet")
         st.dataframe(data[name], hide_index=True, use_container_width=True)
+
+
+# ---- Orders with new depot: the input orders given back with each order's new depot and day ----------
+def orders_choices():
+    """Orders files to pick from: the one this run used first, then CONSOLIDATED_PATH and the raw exports."""
+    files = []
+    for value in (info.get("Orders data"), info.get("Source data"), lib.env().get("CONSOLIDATED_PATH")):
+        if value and Path(value).is_file():
+            files.append(Path(value))
+    files += lib.raw_files()[1]
+    seen, out = set(), []
+    for f in files:
+        if f.resolve() not in seen:
+            seen.add(f.resolve())
+            out.append(f)
+    return out
+
+
+with tab_orders:
+    st.markdown("The orders file given back with every order's **new delivery depot** under this run's plan: "
+                "the same rows and columns as the file, with new columns at the end (current depot, new "
+                "delivery depot, new delivery day and date, and the depot after stage 1 when depots close in "
+                "stages). Nothing in the run is changed; the list goes into the run's Orders_export folder.")
+    choices = orders_choices()
+    if not choices:
+        st.warning("No orders file found: the run's orders file has moved, and there is no CONSOLIDATED_PATH "
+                   "or raw export in data/raw.")
+    else:
+        used = {info.get("Orders data"), info.get("Source data")}
+        c1, c2 = st.columns([3, 1])
+        pick = c1.selectbox("Orders file", choices, key="ox_orders",
+                            format_func=lambda f: lib.file_label(f) + ("  (used by this run)" if str(f) in used
+                                                                       else ""),
+                            help="The file the run used is the builder-consolidated one. Pick the raw export in "
+                                 "data/raw to give back the orders exactly as they came in (every row).")
+        src = c2.selectbox("Plan", [s_ for s_ in ["sweep", "anneal"] if (folder / s_.capitalize()).is_dir()],
+                           format_func=str.capitalize, key="ox_src")
+        if st.button("Make orders list", type="primary", disabled=lib.job_running() or not src):
+            lib.start_job(["orders", str(folder), "--orders", str(pick), "--plan-source", src],
+                          "Orders with new depot")
+            st.switch_page("ui/run_page.py")
+    made = sorted((folder / "Orders_export").glob("Orders_new_depot_*.csv"), key=lambda f: f.stat().st_mtime,
+                  reverse=True) if (folder / "Orders_export").is_dir() else []
+    if made:
+        st.subheader("Orders lists made for this run")
+        newest_summary = made[0].with_name(made[0].stem + "_summary.xlsx")
+        if newest_summary.is_file():
+            sh = lib.read_sheets(str(newest_summary), lib.mtime(newest_summary))
+            if "Depot moves" in sh:
+                st.markdown(f"**Orders and kg from today's depot to the new depot** ({made[0].name})")
+                st.dataframe(sh["Depot moves"], hide_index=True, use_container_width=True)
+        for f in made:
+            summ = f.with_name(f.stem + "_summary.xlsx")
+            a, b, c = st.columns([4, 1, 1])
+            a.markdown(f"`{f.name}`  ({f.stat().st_size / 1e6:,.1f} MB)")
+            b.download_button("Orders (.csv)", data=f.read_bytes(), file_name=f.name, mime="text/csv",
+                              key=f"ox_dl_{f}", use_container_width=True)
+            if summ.is_file():
+                c.download_button("Summary", data=summ.read_bytes(), file_name=summ.name, key=f"ox_sum_{f}",
+                                  mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                  use_container_width=True)
 
 
 # ---- Export ---------------------------------------------------------------------------------

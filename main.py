@@ -9,6 +9,7 @@ With options, nothing is asked while the job runs (the app starts jobs this way)
     python main.py reduced data/volume_reduction/20Rand_11-30_14-05.csv [--baseline <run folder>] [--out <folder>]
     python main.py consolidate [--raw <file in data/raw>]
     python main.py report <run folder> [--plan-source sweep]   planning estimate + customer report again
+    python main.py orders <run folder> [--orders <csv>] [--plan-source sweep]   orders list with the new depot
     python main.py scenario --plan <run folder>/Sweep [--matrix built] [--pcts 10,15,20]
 
 Every script lives in common/, steps/ or tools/. Starting from here puts the project root on the
@@ -79,6 +80,13 @@ def report_run(run, plan_source="sweep", matrix="built"):
     print(f"Outputs in: {run}")
 
 
+def orders_export(run, orders=None, plan_source="sweep"):
+    """The orders file given back with each order's new delivery depot and day under a finished run's plan
+    (steps/orders_export.py), into <run>/Orders_export/. Nothing in the run is changed."""
+    from steps import orders_export as oe
+    oe.export(run, orders, plan_source)
+
+
 def consolidate_raw():
     from tools import consolidate_builders
     consolidate_builders.main()
@@ -134,6 +142,10 @@ def parse_args(argv):
     rp.add_argument("run", help="the run folder (Run_<stamp>)")
     rp.add_argument("--plan-source", choices=["sweep", "anneal"], default="sweep")
     rp.add_argument("--matrix", default="built", help='"built", "current" or a path: the one that run used')
+    oe = sub.add_parser("orders", help="orders list with the new delivery depot for a finished run")
+    oe.add_argument("run", help="the run folder (Run_<stamp>)")
+    oe.add_argument("--orders", help="orders CSV (default: the orders file the run used)")
+    oe.add_argument("--plan-source", choices=["sweep", "anneal"], default="sweep")
     c = sub.add_parser("consolidate", help="consolidate the raw export in data/raw")
     c.add_argument("--raw", help="raw file name in data/raw (or a full path); default: the only one there")
     return p.parse_args(argv)
@@ -161,6 +173,8 @@ def run_with_options(argv):
         os.environ["PLAN_SOURCE"] = a.plan_source
         os.environ["MATRIX_CHOICE"] = a.matrix
         job, args = report_run, (a.run, a.plan_source, a.matrix)
+    elif a.job == "orders":
+        job, args = orders_export, (a.run, a.orders, a.plan_source)
     else:
         if a.raw:
             os.environ["RAW_FILE"] = a.raw
