@@ -21,7 +21,7 @@ pages = [
     st.Page("ui/run_page.py", title="Run", icon=":material/play_arrow:", default=True),
     st.Page("ui/runs_page.py", title="Runs", icon=":material/folder_open:"),
     st.Page("ui/results_page.py", title="Results", icon=":material/insights:"),
-    st.Page("ui/volume_page.py", title="Volume reduction", icon=":material/trending_down:"),
+    st.Page("ui/scenarios_page.py", title="Scenarios", icon=":material/science:"),
     st.Page("ui/pallet_page.py", title="Pallet network", icon=":material/local_shipping:"),
     st.Page("ui/compare_page.py", title="Compare", icon=":material/compare_arrows:"),
     st.Page("ui/settings_page.py", title="Settings", icon=":material/tune:"),
