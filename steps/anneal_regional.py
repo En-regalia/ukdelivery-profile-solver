@@ -4,9 +4,14 @@ Runs one depot, or every depot when DEPOT_NAME is None. Remote letters (far from
 the depot's main body with few weighted districts) are removed as external.
 Weighted letters are grouped geographically, then one day pattern is searched
 per group. Cost = day radius + peak term + service term (days per week) +
-penalties. The peak limit is the Letters method's peak, calculated at run time
+neighbour term (kg delivered on a day when none of the district's neighbours
+is served) + penalties. After the anneal, districts on fewer days than their
+group's pattern may swap to the pattern days their neighbours use
+(neighbour_align), so neighbours in one area line up. neighbour_km = 0 turns
+both off. The peak limit is the Letters method's peak, calculated at run time
 from the same active districts.
 """
+import itertools
 import math
 import os
 from datetime import datetime   
@@ -20,7 +25,7 @@ from sklearn.cluster import KMeans
 import sys, pathlib  # noqa: E401
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))   # project root: common/, steps/, settings.py
 from common.matrix_common import (AREA, DAYS, DEPOT, EAST, NORTH,
-                           PATTERNS, district_new_loads, load_matrix,
+                           PATTERNS, build_adjacency, district_new_loads, load_matrix, map_days,
                            select_matrix_path, zone_loads,closed_tour_km)
 from common.maps_common import add_maps_sheet, load_uk_outline, plot_depot_maps
 
@@ -54,6 +59,15 @@ SPACING_DAYS_KM = A["spacing_days_km"]
 SPACING_IDEAL_GAP = A["spacing_ideal_gap"]
 
 DAY_LOSS_KM = A["day_loss_km"]
+
+# Neighbour day-sharing: km per 100% of kg delivered on a district-day when none of the
+# district's neighbours ([patterns] neighbours nearest, within NEIGHBOUR_MAX_KM) is served
+# that day. 0 = off (the anneal then behaves exactly as before this setting existed).
+NEIGHBOUR_KM = float(A.get("neighbour_km", 5.0))
+NEIGHBOUR_MAX_KM = float(A.get("neighbour_max_km", 15.0)) or None   # 0 = no distance limit
+# After the anneal: a district served on fewer days than its group's pattern may take a different
+# subset of the pattern's days, so it lines up with its neighbours (NG16/NG17/NG18 in one group).
+NEIGHBOUR_ALIGN = bool(A.get("neighbour_align", True))
 MAX_DAY_COUNT = max(len(p) for p in PATTERNS)   # from [patterns] max_days
 
 ISOLATION_KM = A["isolation_km"] or None   # 0 in settings = use PERCENTILE
@@ -177,6 +191,47 @@ def day_radius_km(M, xy):
         total += (w * np.hypot(xy[:, 0] - cx, xy[:, 1] - cy)).sum()
         kg += s
     return total / kg / 1000 if kg else 0.0
+
+
+# ---- Neighbour day-sharing -------------------------------------------------
+def neighbour_index(xy):
+    """(n, k) array of each district's neighbours, padded with n (a row that is never served).
+    Neighbours: [patterns] neighbours nearest (both ways), dropping any over NEIGHBOUR_MAX_KM."""
+    n = len(xy)
+    if n < 2:
+        return np.full((n, 1), n, dtype=int)
+    adj = build_adjacency(xy)
+    if NEIGHBOUR_MAX_KM is not None:
+        adj = [{j for j in a if np.hypot(*(xy[i] - xy[j])) <= NEIGHBOUR_MAX_KM * 1000}
+               for i, a in enumerate(adj)]
+    k = max(1, max(len(a) for a in adj))
+    nb = np.full((n, k), n, dtype=int)
+    for i, a in enumerate(adj):
+        nb[i, :len(a)] = sorted(a)
+    return nb
+
+
+def unshared_share(full, nb):
+    """Kg-weighted share of a district's neighbours that are NOT served on the days it is served.
+    0 = every neighbour is served on every day the district is; 1 = none ever are. Reported only
+    (Summary sheet and log): districts keep their own number of days, so this never reaches 0."""
+    served = full > 0
+    padded = np.vstack([served, np.zeros((1, served.shape[1]), dtype=bool)])
+    real = nb < len(full)                                   # (n, k) true neighbour slots
+    count = real.sum(axis=1)
+    on = padded[nb].sum(axis=1)                             # (n, days) neighbours served that day
+    frac_off = np.where(count[:, None] > 0, 1 - on / np.maximum(count, 1)[:, None], 0.0)
+    total = full.sum()
+    return float((full * frac_off).sum() / total) if total else 0.0
+
+
+def isolated_days(full, nb):
+    """Boolean (n, days): the district is served that day and none of its neighbours is.
+    Districts with no neighbour in range are never counted (nothing can be done for them)."""
+    served = full > 0
+    padded = np.vstack([served, np.zeros((1, served.shape[1]), dtype=bool)])
+    has_nb = (nb < len(full)).any(axis=1)
+    return served & ~padded[nb].any(axis=1) & has_nb[:, None]
 
 
 # ---- Remote letters -------------------------------------------------------
@@ -306,8 +361,9 @@ def assemble(choice, group_rows, M, n):
     return full
 
 
-def evaluate(choice, group_rows, M, n, xy, limit):
-    full = assemble(choice, group_rows, M, n)
+def evaluate(choice, group_rows, M, n, xy, limit, nb, full=None):
+    if full is None:
+        full = assemble(choice, group_rows, M, n)
     day_tot = full.sum(axis=0)
     peak = day_tot.max()
     spread = (peak - day_tot.min()) / day_tot.mean()
@@ -325,24 +381,35 @@ def evaluate(choice, group_rows, M, n, xy, limit):
     spacing = weighted_spacing / total_kg if total_kg else 0.0
     service = DAY_LOSS_KM * (MAX_DAY_COUNT - avg_days)
 
+    # Neighbour day-sharing: the cost uses the kg delivered on a day when none of the district's
+    # neighbours is served; the share of neighbours not sharing the day is reported alongside
+    iso = isolated_days(full, nb)
+    iso_share = full[iso].sum() / full.sum() if full.sum() else 0.0
+    neighbour = NEIGHBOUR_KM * iso_share
+    unshared = unshared_share(full, nb)
+
     peak_excess = max(0.0, peak / limit - 1)
     spread_excess = max(0.0, spread - SPREAD_TOLERANCE)
-    cost = (dr + service + SPACING_DAYS_KM * spacing
+    cost = (dr + service + SPACING_DAYS_KM * spacing + neighbour
             + PEAK_COST_KM * peak / limit
             + PEAK_PENALTY * peak_excess + SPREAD_PENALTY * spread_excess)
     return {"cost": cost, "dr": dr, "peak": peak, "spread": spread,
             "avg_days": avg_days, "spacing": spacing,
+            "iso_share": iso_share, "iso_days": int(iso.sum()), "neighbour": neighbour,
+            "unshared": unshared,
             "feasible": peak <= limit and spread <= SPREAD_TOLERANCE}
 
 
 def better(a, b):
-    """Feasible results first, then the shorter day radius."""
-    return (not a["feasible"], a["dr"]) < (not b["feasible"], b["dr"])
+    """Feasible results first, then the shorter day radius plus the neighbour term
+    (with neighbour_km = 0 this is the day radius alone, as before)."""
+    return ((not a["feasible"], a["dr"] + a["neighbour"])
+            < (not b["feasible"], b["dr"] + b["neighbour"]))
 
 
-def anneal(R, group_rows, M, n, xy, limit, rng):
+def anneal(R, group_rows, M, n, xy, limit, rng, nb):
     choice = [int(rng.integers(len(PATTERNS))) for _ in range(R)]
-    cur = evaluate(choice, group_rows, M, n, xy, limit)
+    cur = evaluate(choice, group_rows, M, n, xy, limit, nb)
     best_choice, best = list(choice), cur
 
     for it in range(ITERATIONS):
@@ -354,7 +421,7 @@ def anneal(R, group_rows, M, n, xy, limit, rng):
             a, b = rng.choice(R, size=2, replace=False)
             cand[int(a)], cand[int(b)] = cand[int(b)], cand[int(a)]
 
-        new = evaluate(cand, group_rows, M, n, xy, limit)
+        new = evaluate(cand, group_rows, M, n, xy, limit, nb)
         delta = new["cost"] - cur["cost"]
         if delta <= 0 or rng.random() < math.exp(-delta / temp):
             choice, cur = cand, new
@@ -363,16 +430,75 @@ def anneal(R, group_rows, M, n, xy, limit, rng):
     return best_choice, best
 
 
+# ---- Neighbour alignment (after the anneal) --------------------------------
+def district_options(row, pattern):
+    """Ways to serve one district within its group's pattern, keeping its number of days.
+    The default (map_days onto the whole pattern) comes first; the others map its old days onto
+    a same-size subset of the pattern. Each option is a kg row in DAYS order."""
+    old = [d for d in DAYS if row[d] > 0]
+    _, new = district_new_loads(row, pattern)
+    default = np.array([new[d] for d in DAYS])
+    k = int((default > 0).sum())
+    opts = [default]
+    if 0 < k < len(pattern):
+        for sub in itertools.combinations(pattern, k):
+            mapping = map_days(old, sub)
+            alt = np.zeros(len(DAYS))
+            for d in old:
+                alt[DAYS.index(mapping[d])] += row[d]
+            if int((alt > 0).sum()) == k and not any(np.allclose(alt, o) for o in opts):
+                opts.append(alt)
+    return opts
+
+
+def align_neighbours(full, active, group_pattern, letter_group, cost_of):
+    """Greedy pass: each district (largest first) takes the option of its days that lowers the
+    whole plan's cost the most (day radius + neighbour term + peak/spread). A move is kept only if
+    it cuts the kg delivered with no neighbour that day, so this pass does nothing but line up
+    neighbours; it never takes a plan outside the peak or spread limits. Returns the new kg matrix,
+    the result and the number of districts moved."""
+    full = full.copy()
+    opts = [district_options(row, group_pattern[letter_group[row["Letters"]]])
+            for _, row in active.iterrows()]
+    cur = cost_of(full)
+    moved = {}
+    for _ in range(5):
+        improved = False
+        for i in np.argsort(-full.sum(axis=1)):
+            if len(opts[i]) < 2:
+                continue
+            keep, best = full[i].copy(), None
+            for o in opts[i]:
+                if np.allclose(o, keep):
+                    continue
+                full[i] = o
+                res = cost_of(full)
+                if (res["feasible"] or not cur["feasible"]) and res["cost"] < cur["cost"] - 1e-9 \
+                        and res["iso_share"] < cur["iso_share"] - 1e-12 \
+                        and (best is None or res["cost"] < best[1]["cost"]):
+                    best = (o, res)
+            full[i] = keep
+            if best is not None:
+                full[i], cur = best[0], best[1]
+                moved[int(i)] = True
+                improved = True
+        if not improved:
+            break
+    return full, cur, len(moved)
+
+
 # ---- Outputs --------------------------------------------------------------
 def write_outputs(depot_df, active, zero, excluded, outliers, groups,
                   group_pattern, letter_group, best, xy, reference_peak,
-                  depot_name, run_dir):
+                  depot_name, run_dir, nb, full, aligned):
     load = {d: 0.0 for d in DAYS}
     active_days, district_rows, map_rows = [], [], []
+    iso = isolated_days(full, nb)
 
     for i, row in active.iterrows():
         g = letter_group[row["Letters"]]
-        old, new = district_new_loads(row, group_pattern[g])
+        old = [d for d in DAYS if row[d] > 0]
+        new = dict(zip(DAYS, full[i]))
         days = [d for d in DAYS if new[d] > 0]
         active_days.append(days)
         for d in DAYS:
@@ -382,6 +508,7 @@ def write_outputs(depot_df, active, zero, excluded, outliers, groups,
             "Weight kg": round(row["Weight"], 2),
             "Old days": ", ".join(old), "New days": ", ".join(days),
             **{d: round(new[d], 2) for d in DAYS},
+            "No neighbour on": ", ".join(d for j, d in enumerate(DAYS) if iso[i, j]),
             "Assigned from": "", "Distance km": None, "Review": "",
         })
         for d in days:
@@ -453,6 +580,11 @@ def write_outputs(depot_df, active, zero, excluded, outliers, groups,
         "Peak kg": round(best["peak"], 0),
         "Spread": round(best["spread"], 3),
         "Avg days": round(best["avg_days"], 2),
+        "District-days with no neighbour": best["iso_days"],
+        "Kg share with no neighbour": round(best["iso_share"], 3),
+        "Neighbours not sharing the day": round(best["unshared"], 3),
+        "Neighbour km setting": NEIGHBOUR_KM,
+        "Districts moved to line up with neighbours": aligned,
         "Reference peak kg": round(reference_peak, 0),
         "Peak limit kg": round(reference_peak * (1 + PEAK_TOLERANCE), 0),
         "Within limits": best["feasible"],
@@ -527,6 +659,7 @@ def run_depot(df, depot_name, run_dir):
 
     groups, idx_by_zone = build_groups(active, depot_df, route_cap_km(depot_name))
     group_rows, M = precompute(active, groups, idx_by_zone)
+    nb = neighbour_index(xy)
     R = len(groups)
     print(f"{len(idx_by_zone)} weighted letters, {R} groups, "
           f"peak limit {limit:,.0f} kg")
@@ -534,10 +667,12 @@ def run_depot(df, depot_name, run_dir):
     rng = np.random.default_rng(SEED)
     best_choice, best = None, None
     for rs in range(RESTARTS):
-        choice, res = anneal(R, group_rows, M, n, xy, limit, rng)
+        choice, res = anneal(R, group_rows, M, n, xy, limit, rng, nb)
         print(f"  restart {rs + 1}: day radius {res['dr']:.2f} km, "
               f"peak {res['peak']:,.0f} kg, spread {res['spread']:.1%}, "
               f"avg days {res['avg_days']:.2f}, spacing {res['spacing']:.2f}, "
+              f"no-neighbour days {res['iso_days']} ({res['iso_share']:.1%} kg), "
+              f"neighbours not sharing {res['unshared']:.1%}, "
               f"{'within' if res['feasible'] else 'over'} limits")
         if best is None or better(res, best):
             best_choice, best = choice, res
@@ -545,8 +680,22 @@ def run_depot(df, depot_name, run_dir):
     group_pattern = {r: PATTERNS[pi] for r, pi in enumerate(best_choice)}
     letter_group = {L: r for r, zs in enumerate(groups) for L in zs}
 
+    full = assemble(best_choice, group_rows, M, n)
+    aligned = 0
+    if NEIGHBOUR_KM and NEIGHBOUR_ALIGN:
+        before = best
+        full, best, aligned = align_neighbours(
+            full, active, group_pattern, letter_group,
+            lambda f: evaluate(best_choice, group_rows, M, n, xy, limit, nb, full=f))
+        print(f"  Neighbour alignment: {aligned} districts moved to days their neighbours share; "
+              f"no-neighbour district-days {before['iso_days']} -> {best['iso_days']} "
+              f"({before['iso_share']:.1%} -> {best['iso_share']:.1%} kg), "
+              f"day radius {before['dr']:.2f} -> {best['dr']:.2f} km")
+
     print(f"\nBest: day radius {best['dr']:.2f} km, peak {best['peak']:,.0f} kg, "
           f"spread {best['spread']:.1%}, avg days {best['avg_days']:.2f}, "
+          f"no-neighbour days {best['iso_days']} ({best['iso_share']:.1%} kg), "
+          f"neighbours not sharing {best['unshared']:.1%}, "
           f"{'within' if best['feasible'] else 'NOT within'} the limits")
     for r, zs in enumerate(groups):
         print(f"  Group {r + 1}: {', '.join(sorted(zs))} -> "
@@ -554,7 +703,7 @@ def run_depot(df, depot_name, run_dir):
 
     return write_outputs(depot_df, active, zero, excluded, outliers, groups,
                          group_pattern, letter_group, best, xy, reference_peak,
-                         depot_name, run_dir)
+                         depot_name, run_dir, nb, full, aligned)
 
 
 # ---- Main -----------------------------------------------------------------

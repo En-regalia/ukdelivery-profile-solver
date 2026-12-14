@@ -131,7 +131,7 @@ postcode_max_km_from_area = 30.0
 # Read by: matrix_common.py (anneal and sweep patterns)
 max_days = 3
 # A district counts as "next to" this many nearest districts.
-# Read by: matrix_common.py (anneal), sweep_plan.py
+# Read by: matrix_common.py (anneal, incl. the [anneal] neighbour_km term), sweep_plan.py
 neighbours = 4
 
 
@@ -262,6 +262,12 @@ spread_penalty = 1000.0     # km added per 100% of spread above the tolerance
 spacing_days_km = 4.0       # km per unit of uneven spacing between a group's delivery days (0 = ignore)
 spacing_ideal_gap = 2       # ideal gap in days between deliveries (2 = every other day)
 day_loss_km = 5.0          # km cost per day short of a full week, averaged over kg
+neighbour_km = 5.0          # km per 100% of kg delivered on a day when none of a district's neighbours is served
+                            # that day. Nudges neighbouring districts to share days. 0 = off, lower = weaker
+neighbour_max_km = 15.0     # neighbours ([patterns] neighbours nearest) further than this don't count (0 = no limit)
+neighbour_align = true      # after the anneal, a district on fewer days than its group's pattern may swap to the
+                            # pattern days its neighbours use (kept only if the plan's cost falls and peak/spread
+                            # stay within limits). Uses neighbour_km; false = anneal term only
 isolation_km = 0            # districts averaging over this many km to neighbours are excluded (0 = use the percentile below)
 percentile = 98             # isolation percentile, used when isolation_km is 0
 max_copy_km = 15.0          # zero-volume districts further than this from a weighted one get no days
