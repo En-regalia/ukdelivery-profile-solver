@@ -1891,6 +1891,11 @@ def main():
             pd.DataFrame(rows).to_excel(xl, sheet_name=name, index=False)
     print(f"Saved {out}")
 
+    if SETTINGS["planning"].get("spread_compare", True):
+        from steps import spread_compare
+        spread_compare.build(run_dir, RUN_STAMP, band_of, planned_vehicles, actual, coords, depot_xy,
+                             tables["Daily"], raw_orders, outline=load_uk_outline(), map_dpi=MAP_DPI)
+
     if SETTINGS["planning"]["customer_report"]:
         from steps import customer_report
         weeks = set(band_of)

@@ -47,8 +47,8 @@ with st.expander("Rebuild this run's customer report with the latest code"):
         lib.start_job(["report", str(folder), "--plan-source", src, "--matrix", mx], "Rebuild customer report")
         st.switch_page("ui/run_page.py")
 
-tab_sum, tab_day, tab_cov, tab_days, tab_run, tab_ex, tab_detail, tab_orders, tab_export = st.tabs(
-    ["Summary", "Day maps", "Postcode areas by depot", "Delivery days", "Day pattern maps", "Example routes",
+tab_sum, tab_spread, tab_day, tab_cov, tab_days, tab_run, tab_ex, tab_detail, tab_orders, tab_export = st.tabs(
+    ["Summary", "Spread and fill", "Day maps", "Postcode areas by depot", "Delivery days", "Day pattern maps", "Example routes",
      "Detail", "Orders with new depot", "Export"])
 
 
@@ -124,6 +124,12 @@ with tab_sum:
                 else:
                     lib.show_blocks(blocks)
         st.caption(f"From {report.name}. Working detail is on the Detail tab.")
+
+
+# ---- Spread and fill: the same day before and after, side by side --------------------------------
+with tab_spread:
+    from ui import spread_tab
+    spread_tab.show(plan_dir)
 
 
 # ---- Day maps with that day's routes ---------------------------------------------------------
