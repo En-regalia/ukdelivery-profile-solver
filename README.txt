@@ -18,6 +18,9 @@ Pages:
             watch the log. One job at a time; it keeps running if you change page.
   Runs      every Run_ folder (RUN_OUTPUT_DIR, R_OUTPUT_DIR, P_OUTPUT_DIR), its run_info.txt and workbooks.
   Results   for one run: the customer report's summary (read from Customer_report_<stamp>.xlsx),
+            Spread and fill (the same day before and after side by side: route footprints, vehicles
+            per postcode district, fill per vehicle against the target band, drops by km from depot,
+            for a quiet, typical and peak day or any day; data in the run's Plan/Spread folder),
             day maps per depot with that day's routes listed beside the map, the postcode-area map
             by depot (with the changes by stage when closing in stages), the anneal and sweep
             day pattern maps, example routes, the working detail, Orders with new depot (the
