@@ -217,13 +217,14 @@ def num(s):
     return pd.to_numeric(s, errors="coerce").fillna(0.0)
 
 
-def load_orders(path, drop_cancelled=False):
+def load_orders(path, drop_cancelled=False, keep=()):
     """Orders from a raw-format csv (e.g. the consolidated CONSOLIDATED_PATH).
 
     Columns by position (DATE_COL ...); the delivery postcode (POSTCODE_NAME) and order state
     (STATE_NAME) by header name, when present. drop_cancelled=True leaves out orders whose state
     is in CANCELLED_STATES. Row order is kept (scenario_reduction.py matches rows by position,
-    so it loads with drop_cancelled=False).
+    so it loads with drop_cancelled=False). keep: extra columns, by header name, carried as they are
+    (order_merging.py uses the customer columns); a name not in the file is left out.
     """
     raw = pd.read_csv(path, dtype=str, keep_default_na=False, encoding="utf-8-sig")
     cols = {c.strip(): c for c in raw.columns}
@@ -239,6 +240,9 @@ def load_orders(path, drop_cancelled=False):
     o["state"] = raw[cols[STATE_NAME]].str.strip() if STATE_NAME in cols else ""
     if VEHICLE_NAME in cols:                       # no column: pallet network before is unknown
         o["pallet_net"] = raw[cols[VEHICLE_NAME]].str.strip().str.casefold() == PALLET_VEHICLE.strip().casefold()
+    for name in keep:
+        if name in cols:
+            o[name] = raw[cols[name]].str.strip()
     print(f"Rows read: {len(o):,}")
     if drop_cancelled:
         cancelled = o["state"].isin(CANCELLED_STATES)

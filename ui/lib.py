@@ -115,7 +115,7 @@ def settings():
 
 # ---- Run folders --------------------------------------------------------------------------
 RUN_TYPES = {"full_run.py": "Full run", "reduced_run.py": "Reduced run",
-             "scenario_reduction.py": "Scenario reduction"}
+             "scenario_reduction.py": "Scenario reduction", "order_merging.py": "Order merging"}
 
 
 def read_run_info(folder):
@@ -307,7 +307,10 @@ def live_log():
         if c1.button("Show results", key="show_results"):
             st.session_state["run_folder"] = str(Path(folder))
             find_runs.clear()
-            st.switch_page("ui/volume_page.py" if job["args"][0] == "scenario" else "ui/results_page.py")
+            scen = {"scenario": "Volume reduction", "merging": "Order merging"}.get(job["args"][0])
+            if scen:
+                st.session_state["scen_tab_next"] = scen     # the Scenarios page opens this tab
+            st.switch_page("ui/scenarios_page.py" if scen else "ui/results_page.py")
         if c2.button("Open output folder", key="open_out"):
             open_folder(folder)
     if code is not None and st.session_state.get("_was_running"):

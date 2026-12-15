@@ -327,6 +327,24 @@ to_pallet_network = true
 
 
 # -------------------------------------------------------------------------------------
+[merging]
+# -------------------------------------------------------------------------------------
+# Order merging (Scenarios page, "Order merging" tab; steps/order_merging.py). With fewer delivery days,
+# one customer's orders that land on the same planned day are merged into one order. Every key is optional.
+# A customer = the delivery postcode plus these columns of the orders file (by header name); a column
+# that is not in the file is left out and the run says so.
+customer_columns = ["dropoffContactName"]
+# Pallets per order: "recorded" = the orders file's pallets; "kg" = weight / kg_per_pallet (use this when
+# the file records a whole pallet for every order however small). Each order takes whole pallet spaces;
+# a merged order's pallets are added up and then rounded up, so part pallets combine.
+pallet_rule = "recorded"
+kg_per_pallet = 500
+# true: a part pallet still takes a whole pallet space on a vehicle (both sides), which is where merging
+# saves space. false: part pallets count as fractions, as in the planning estimate and customer report.
+whole_pallets = true
+
+
+# -------------------------------------------------------------------------------------
 [planning]
 # -------------------------------------------------------------------------------------
 # All read by: planning_estimate.py

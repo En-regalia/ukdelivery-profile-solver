@@ -11,6 +11,7 @@ With options, nothing is asked while the job runs (the app starts jobs this way)
     python main.py report <run folder> [--plan-source sweep]   planning estimate + customer report again
     python main.py orders <run folder> [--orders <csv>] [--plan-source sweep]   orders list with the new depot
     python main.py scenario --plan <run folder>/Sweep [--matrix built] [--pcts 10,15,20]
+    python main.py merging --plan <run folder>/Sweep [--matrix built]   order merging on fewer delivery days
 
 Every script lives in common/, steps/ or tools/. Starting from here puts the project root on the
 import path, so `import settings`, `common.matrix_common` and `steps.planning_estimate` all resolve.
@@ -44,6 +45,12 @@ def scenario_reduction(argv=()):
     # scenario_reduction.py reads its own arguments (--plan, --matrix, --pcts ...) and asks nothing
     sys.argv = [str(ROOT / "steps" / "scenario_reduction.py"), *argv]
     runpy.run_path(str(ROOT / "steps" / "scenario_reduction.py"), run_name="__main__")
+
+
+def order_merging(argv=()):
+    # order_merging.py reads its own arguments (--plan, --matrix, --orders, --out) and asks nothing
+    from steps import order_merging as om
+    om.main(list(argv))
 
 
 def report_run(run, plan_source="sweep", matrix="built"):
@@ -138,6 +145,11 @@ def parse_args(argv):
     s.add_argument("--pcts", default="10,15,20", help="reductions in percent, comma separated")
     s.add_argument("--seeds", default="20", help="random-orders seeds")
     s.add_argument("--out", help="output folder (default R_OUTPUT_DIR)")
+    m = sub.add_parser("merging", help="order merging: one customer's orders on the same delivery day merged")
+    m.add_argument("--plan", required=True, help="plan folder of a run (its Sweep or Anneal folder) or one plan file")
+    m.add_argument("--matrix", default="built", help='"built", "current" or a path: the one that run used')
+    m.add_argument("--orders", help="orders CSV (default: CONSOLIDATED_PATH in .env)")
+    m.add_argument("--out", help="output folder (default R_OUTPUT_DIR)")
     rp = sub.add_parser("report", help="planning estimate and customer report again for an existing run")
     rp.add_argument("run", help="the run folder (Run_<stamp>)")
     rp.add_argument("--plan-source", choices=["sweep", "anneal"], default="sweep")
@@ -169,6 +181,10 @@ def run_with_options(argv):
         extra = ["--plan", a.plan, "--matrix", a.matrix, "--pcts", a.pcts, "--seeds", a.seeds] + \
                 (["--out", a.out] if a.out else [])
         job, args = scenario_reduction, (extra,)
+    elif a.job == "merging":
+        extra = ["--plan", a.plan, "--matrix", a.matrix] + (["--orders", a.orders] if a.orders else []) + \
+                (["--out", a.out] if a.out else [])
+        job, args = order_merging, (extra,)
     elif a.job == "report":
         os.environ["PLAN_SOURCE"] = a.plan_source
         os.environ["MATRIX_CHOICE"] = a.matrix

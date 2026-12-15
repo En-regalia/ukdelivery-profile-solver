@@ -27,9 +27,13 @@ Pages:
             orders file given back, every row and column, with each order's new delivery depot,
             day and date under the run's plan, made after the run into its Orders_export folder),
             and Export (the whole run folder as a zip; the files are unchanged).
-  Volume reduction  make the reduction scenarios (e.g. 10, 15 and 20%) on a run's plan and compare
-            the options: vehicles saved, route km, weight removed, by depot, with each option's
-            customer report and a button to rerun the whole plan on its reduced orders file.
+  Scenarios what-if runs on a run's plan, one tab each:
+            Volume reduction: make the reduction scenarios (e.g. 10, 15 and 20%) and compare the
+            options: vehicles saved, route km, weight removed, by depot, with each option's customer
+            report and a button to rerun the whole plan on its reduced orders file.
+            Order merging: with fewer delivery days, one customer's orders on the same planned day
+            become one delivery. Compares the plan with orders as placed against orders merged: drops,
+            part pallets, pallet spaces, fill, vehicles needed and route km ([merging] in settings.toml).
   Pallet network  average pallet network charge per delivery from the actual pallet network orders
             (vehicleName), a suggested customer tariff for paid deliveries (oversized, Euro and small
             pallet, single box) with the admin fee as its own line ([pallet_tariff] in settings.toml),
@@ -41,6 +45,7 @@ Without questions (what the app runs; also handy from the terminal):
     python main.py full --matrix built [--skip-assignment] [--plan-source sweep]
     python main.py reduced data/volume_reduction/20Rand_11-30_14-05.csv [--baseline <run folder>]
     python main.py consolidate [--raw <file in data/raw>]
+    python main.py merging --plan <run folder>/Sweep [--matrix built]
     python main.py scenario --plan <run folder>/Sweep [--matrix built] [--pcts 10,15,20]
     python main.py orders <run folder> [--orders <orders csv>] [--plan-source sweep]
 If a path in .env does not exist (for example one still pointing at the old Python_project folder),
