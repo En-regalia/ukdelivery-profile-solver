@@ -225,7 +225,8 @@ def write_depot(source, depot, new_before, new_after, kg_day, areas, coords, run
         if before_txt != after_txt:
             changed.append({"Postcode Area": a, "Before new days": before_txt,
                             "After new days": after_txt})
-    sheets["Districts"] = dist
+    # The anneal's "No neighbour on" column describes the anneal's days, not the swept ones
+    sheets["Districts"] = dist.drop(columns=["No neighbour on"], errors="ignore")
     sheets["Sweep changes"] = pd.DataFrame(changed)
 
     # Map sheet and Daily loads "After kg" follow the swept plan, as the anneal writes them

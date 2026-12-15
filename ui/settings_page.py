@@ -59,6 +59,17 @@ with tab_view:
                     f"**Closing in stages:** "
                     + (", then ".join(f"stage {n}: {', '.join(s)}" for n, s in
                                       enumerate([s for s in d.get('closing_stages', []) if s], 1)) or "no"))
+        an = cfg.get("anneal", {})
+        nkm = an.get("neighbour_km", 5.0)
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Neighbour day-sharing (anneal)", f"{nkm:g} km" if nkm else "Off")
+        c2.metric("Neighbours counted", f"{cfg.get('patterns', {}).get('neighbours', 4)} nearest, "
+                  f"within {an.get('neighbour_max_km', 15.0):g} km" if an.get("neighbour_max_km", 15.0)
+                  else f"{cfg.get('patterns', {}).get('neighbours', 4)} nearest")
+        c3.metric("Line up days within a group", "On" if nkm and an.get("neighbour_align", True) else "Off")
+        st.caption("Neighbour day-sharing: [anneal] neighbour_km nudges neighbouring districts onto shared "
+                   "delivery days, so fewer districts are served alone on a day. 0 turns it off; a lower "
+                   "number weakens it. Edit it on the first tab.")
         for section in [k for k, v in cfg.items() if isinstance(v, dict)]:
             with st.expander(f"[{section}]"):
                 st.json(cfg[section], expanded=False)
